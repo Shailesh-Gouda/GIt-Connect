@@ -224,6 +224,20 @@ def _init_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS project_collaborations (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              project_id INTEGER NOT NULL,
+              owner_login TEXT NOT NULL,
+              collaborator_login TEXT NOT NULL,
+              permission TEXT NOT NULL DEFAULT 'write',
+              status TEXT NOT NULL DEFAULT 'pending',
+              created_at TEXT NOT NULL,
+              UNIQUE(project_id, collaborator_login)
+            )
+            """
+        )
 
 
 def _ensure_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
@@ -1218,6 +1232,15 @@ def _require_login() -> tuple[str | None, str | None]:
     return token, github_login
 
 
+def _is_project_collaborator(project_id: int, github_login: str) -> bool:
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM project_collaborations WHERE project_id=? AND collaborator_login=? AND status='accepted'",
+            (project_id, github_login),
+        ).fetchone()
+    return row is not None
+
+
 # 🏠 HOME PAGE
 @app.route("/")
 def home():
@@ -1703,7 +1726,8 @@ def portfolio_projects_category(github_login: str, category: str):
         code_path = (p.get("code_path") or "").strip()
         image_path = (p.get("image_path") or "").strip()
 
-        can_view_code = visibility != "private" or bool(can_edit)
+        is_collaborator = _is_project_collaborator(p["id"], session.get("github_login") or "")
+        can_view_code = visibility != "private" or bool(can_edit or is_collaborator)
         p["can_view_code"] = can_view_code
 
         browse_url = ""
@@ -2070,7 +2094,8 @@ def view_project_code(github_login: str, category: str, project_id: int):
         return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category_name))
 
     token = session.get("token")
-    can_edit = session.get("github_login") == github_login and token is not None
+    viewer_login = session.get("github_login")
+    can_edit = bool(token and (viewer_login == github_login or _is_project_collaborator(project_id, viewer_login or "")))
     visibility = (project.get("visibility") or "public").strip().lower()
 
     if visibility == "private" and not can_edit:
@@ -2144,7 +2169,99 @@ def view_project_code(github_login: str, category: str, project_id: int):
         preview_target=preview_target,
         visibility=visibility,
         pages_url=pages_url,
+        can_manage=(viewer_login == github_login),
     )
+
+
+@app.post("/portfolio/<github_login>/projects/<category>/<int:project_id>/collaborators/invite")
+def invite_project_collaborator(github_login: str, category: str, project_id: int):
+    token, session_login = _require_login()
+    if not token or session_login != github_login:
+        flash("Only the project owner can invite collaborators.", "error")
+        return redirect(url_for("developer"))
+
+    collaborator = (request.form.get("collaborator_login") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9-]{1,39}", collaborator) or collaborator.lower() == github_login.lower():
+        flash("Enter another GitHub username.", "error")
+        return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
+
+    with _db() as conn:
+        project = conn.execute(
+            "SELECT code_repo_url FROM projects WHERE id = ? AND github_login = ? AND category = ?",
+            (project_id, github_login, category),
+        ).fetchone()
+    repo_name = _parse_github_repo_name((project["code_repo_url"] or "") if project else "", github_login) if project else None
+    if not repo_name:
+        flash("This project has no GitHub repository to share.", "error")
+        return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
+
+    # Ask GitHub to grant repository write access. GitHub still requires the invitee
+    # to accept its repository invitation before their token can push commits.
+    gh_response = requests.put(
+        f"https://api.github.com/repos/{github_login}/{repo_name}/collaborators/{collaborator}",
+        headers=_gh_headers(token), json={"permission": "push"}, timeout=15,
+    )
+    if gh_response.status_code not in (201, 204):
+        flash("GitHub could not send the repository invitation. Check that your OAuth account can manage collaborators.", "error")
+        return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
+
+    with _db() as conn:
+        conn.execute(
+            """INSERT INTO project_collaborations (project_id, owner_login, collaborator_login, permission, status, created_at)
+               VALUES (?, ?, ?, 'write', 'pending', ?) ON CONFLICT(project_id, collaborator_login)
+               DO UPDATE SET status='pending', permission='write', created_at=excluded.created_at""",
+            (project_id, github_login, collaborator, datetime.now(timezone.utc).isoformat()),
+        )
+    flash(f"GitHub sent {collaborator} a repository invitation. They must accept it on GitHub to edit code.", "info")
+    return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
+
+
+@app.get("/collaborations")
+def collaborations():
+    token, login = _require_login()
+    if not token or not login:
+        flash("Login with GitHub to view collaboration requests.", "info")
+        return redirect(url_for("developer"))
+    with _db() as conn:
+        rows = conn.execute(
+            """SELECT c.id, c.project_id, c.owner_login, c.collaborator_login, c.permission, c.status,
+                      p.name AS project_name, p.category
+               FROM project_collaborations c JOIN projects p ON p.id = c.project_id
+               WHERE c.collaborator_login = ? OR c.owner_login = ? ORDER BY c.id DESC""",
+            (login, login),
+        ).fetchall()
+    return render_template("collaborations.html", collaborations=[dict(r) for r in rows], login=login)
+
+
+@app.post("/collaborations/<int:collaboration_id>/accept")
+def accept_collaboration(collaboration_id: int):
+    token, login = _require_login()
+    if not token or not login:
+        return redirect(url_for("developer"))
+    with _db() as conn:
+        cur = conn.execute(
+            "UPDATE project_collaborations SET status='accepted' WHERE id=? AND collaborator_login=? AND status='pending'",
+            (collaboration_id, login),
+        )
+    if cur.rowcount:
+        flash("Request accepted. Accept the separate GitHub repository invitation before editing the shared code.", "info")
+    else:
+        flash("This request is unavailable or was already handled.", "error")
+    return redirect(url_for("collaborations"))
+
+
+@app.post("/collaborations/<int:collaboration_id>/decline")
+def decline_collaboration(collaboration_id: int):
+    token, login = _require_login()
+    if not token or not login:
+        return redirect(url_for("developer"))
+    with _db() as conn:
+        conn.execute(
+            "UPDATE project_collaborations SET status='declined' WHERE id=? AND collaborator_login=? AND status='pending'",
+            (collaboration_id, login),
+        )
+    flash("Collaboration request declined.", "info")
+    return redirect(url_for("collaborations"))
 
 
 @app.post("/portfolio/<github_login>/projects/<category>/<int:project_id>/code/commit")
@@ -2154,9 +2271,7 @@ def commit_project_code(github_login: str, category: str, project_id: int):
         flash("Please login with GitHub first.", "error")
         return redirect(url_for("developer"))
 
-    if github_login != session_login:
-        flash("You can only edit your own portfolio.", "error")
-        return redirect(url_for("dashboard"))
+    is_owner = github_login == session_login
 
     category_name = (category or "").strip()
     if not category_name:
@@ -2173,6 +2288,9 @@ def commit_project_code(github_login: str, category: str, project_id: int):
         return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category_name))
 
     project = dict(row)
+    if not is_owner and not _is_project_collaborator(project_id, session_login):
+        flash("You do not have write access to this project.", "error")
+        return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category_name))
     if (project.get("category") or "").strip() != category_name:
         flash("Project category mismatch.", "error")
         return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category_name))
