@@ -93,6 +93,9 @@
 
     <div class="card">
       <h2>{{ category }} Projects</h2>
+      {% if can_edit %}
+        <p><a class="course-btn" href="{{ url_for('collaborations') }}">Collaboration requests</a></p>
+      {% endif %}
 
       {% if repo_name %}
         <p class="muted">
@@ -149,6 +152,19 @@
               <h3 class="course-title">{{ project.name }}</h3>
               <p class="course-desc">{{ project.description or "" }}</p>
               <p class="course-meta muted">Visibility: <span class="mono">{{ project.visibility or 'public' }}</span></p>
+              {% if can_edit and project.code_repo_url %}
+                <details class="course-more">
+                  <summary class="course-more-summary">Collaborate</summary>
+                  <form class="form" method="POST" action="{{ url_for('invite_project_collaborator', github_login=github_login, category=category, project_id=project.id) }}">
+                    <div class="field">
+                      <label for="collaborator-{{ project.id }}">GitHub username</label>
+                      <input id="collaborator-{{ project.id }}" name="collaborator_login" autocomplete="off" placeholder="their-github-name" required />
+                    </div>
+                    <button class="course-btn" type="submit">Send collaboration invite</button>
+                    <p class="hint">They need to accept the invite in Git-Connect and GitHub before they can commit changes.</p>
+                  </form>
+                </details>
+              {% endif %}
             </div>
 
             <div class="course-actions">
