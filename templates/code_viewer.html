@@ -118,7 +118,7 @@
         {% if pages_url %}
           <a class="course-btn code-live" href="{{ pages_url }}" target="_blank" rel="noreferrer">Open Live URL</a>
         {% endif %}
-        {% if can_edit %}
+        {% if can_manage %}
           <form method="POST" action="{{ url_for('deploy_project', github_login=github_login, category=category, project_id=project_id) }}">
             <button class="course-btn code-deploy" type="submit">Deploy</button>
           </form>
