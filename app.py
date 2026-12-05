@@ -1,10 +1,11 @@
 import os
 import secrets
+import hashlib
 import sqlite3
 import base64
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlparse
 
 from flask import Flask, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
@@ -252,6 +253,22 @@ def _init_db() -> None:
               PRIMARY KEY(project_id, file_path)
             )
             """
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS project_live_pairings (
+              code_hash TEXT PRIMARY KEY,
+              project_id INTEGER NOT NULL,
+              github_login TEXT NOT NULL,
+              expires_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS project_live_tokens (
+              token_hash TEXT PRIMARY KEY,
+              project_id INTEGER NOT NULL,
+              github_login TEXT NOT NULL,
+              expires_at TEXT NOT NULL
+            )"""
         )
 
 
@@ -1254,6 +1271,33 @@ def _is_project_collaborator(project_id: int, github_login: str) -> bool:
             (project_id, github_login),
         ).fetchone()
     return row is not None
+
+
+def _project_live_login(project_id: int, owner_login: str) -> str | None:
+    session_login = session.get("github_login") or ""
+    if session.get("token") and session_login:
+        if session_login.lower() == owner_login.lower() or _is_project_collaborator(project_id, session_login):
+            return session_login
+
+    auth = (request.headers.get("Authorization") or "").strip()
+    if not auth.lower().startswith("bearer "):
+        return None
+    token = auth[7:].strip()
+    if not token:
+        return None
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc).isoformat()
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT github_login FROM project_live_tokens WHERE token_hash=? AND project_id=? AND expires_at>?",
+            (token_hash, project_id, now),
+        ).fetchone()
+    if not row:
+        return None
+    login = row["github_login"]
+    if login.lower() == owner_login.lower() or _is_project_collaborator(project_id, login):
+        return login
+    return None
 
 
 # 🏠 HOME PAGE
@@ -2366,10 +2410,6 @@ def decline_collaboration(collaboration_id: int):
 
 @app.route("/portfolio/<github_login>/projects/<category>/<int:project_id>/code/live", methods=["GET", "POST"])
 def project_code_live_draft(github_login: str, category: str, project_id: int):
-    token, viewer_login = _require_login()
-    if not token or not viewer_login:
-        return jsonify({"error": "Login with GitHub to use live updates."}), 401
-
     with _db() as conn:
         project = conn.execute(
             "SELECT id, category, code_path FROM projects WHERE id=? AND github_login=?",
@@ -2377,8 +2417,9 @@ def project_code_live_draft(github_login: str, category: str, project_id: int):
         ).fetchone()
     if not project or (project["category"] or "").strip() != category:
         return jsonify({"error": "Project not found."}), 404
-    if viewer_login.lower() != github_login.lower() and not _is_project_collaborator(project_id, viewer_login):
-        return jsonify({"error": "You do not have write access to this project."}), 403
+    viewer_login = _project_live_login(project_id, github_login)
+    if not viewer_login:
+        return jsonify({"error": "Sign in with an authorized project account to use live updates."}), 401
 
     code_path = (project["code_path"] or "").strip().strip("/")
     file_path = (request.args.get("file_path") if request.method == "GET" else (request.get_json(silent=True) or {}).get("file_path")) or ""
@@ -2430,6 +2471,97 @@ def project_code_live_draft(github_login: str, category: str, project_id: int):
             (project_id, file_path, content, new_revision, viewer_login, now),
         )
     return jsonify({"content": content, "revision": new_revision, "updated_by": viewer_login, "updated_at": now})
+
+
+@app.post("/portfolio/<github_login>/projects/<category>/<int:project_id>/code/live/pair")
+def create_vscode_live_pairing(github_login: str, category: str, project_id: int):
+    token, login = _require_login()
+    if not token or not login:
+        return jsonify({"error": "Sign in to Git-Connect before pairing VS Code."}), 401
+    if login.lower() != github_login.lower() and not _is_project_collaborator(project_id, login):
+        return jsonify({"error": "You do not have access to this project."}), 403
+
+    with _db() as conn:
+        project = conn.execute(
+            "SELECT category, code_repo_url, code_path FROM projects WHERE id=? AND github_login=?",
+            (project_id, github_login),
+        ).fetchone()
+    if not project or (project["category"] or "").strip() != category:
+        return jsonify({"error": "Project not found."}), 404
+    if not _parse_github_repo_name(project["code_repo_url"] or "", github_login):
+        return jsonify({"error": "This project has no GitHub repository."}), 400
+
+    pair_code = secrets.token_urlsafe(24)
+    expires_at = (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat()
+    code_hash = hashlib.sha256(pair_code.encode("utf-8")).hexdigest()
+    with _db() as conn:
+        conn.execute(
+            "INSERT INTO project_live_pairings (code_hash, project_id, github_login, expires_at) VALUES (?, ?, ?, ?)",
+            (code_hash, project_id, login, expires_at),
+        )
+    vscode_url = "vscode://gitconnect.gitconnect-live/connect?" + urlencode(
+        {"base": request.url_root.rstrip("/"), "pair": pair_code}
+    )
+    return jsonify({"vscode_url": vscode_url})
+
+
+@app.post("/code/live/redeem")
+def redeem_vscode_live_pairing():
+    payload = request.get_json(silent=True) or {}
+    pair_code = (payload.get("pair_code") or "").strip()
+    if not pair_code:
+        return jsonify({"error": "Pairing code is required."}), 400
+    code_hash = hashlib.sha256(pair_code.encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc).isoformat()
+    with _db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """SELECT pairing.project_id, pairing.github_login AS access_login, project.github_login AS owner_login,
+                      project.category, project.code_path, project.code_repo_url
+               FROM project_live_pairings pairing JOIN projects project ON project.id=pairing.project_id
+               WHERE pairing.code_hash=? AND pairing.expires_at>?""",
+            (code_hash, now),
+        ).fetchone()
+        if not row:
+            return jsonify({"error": "This VS Code pairing link expired or was already used."}), 401
+        access_token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(access_token.encode("utf-8")).hexdigest()
+        token_expires = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+        conn.execute("DELETE FROM project_live_pairings WHERE code_hash=?", (code_hash,))
+        conn.execute(
+            "INSERT INTO project_live_tokens (token_hash, project_id, github_login, expires_at) VALUES (?, ?, ?, ?)",
+            (token_hash, row["project_id"], row["access_login"], token_expires),
+        )
+    return jsonify({
+        "access_token": access_token,
+        "expires_at": token_expires,
+        "project_id": row["project_id"],
+        "github_login": row["owner_login"],
+        "access_login": row["access_login"],
+        "category": row["category"],
+        "code_path": row["code_path"],
+        "repo_url": row["code_repo_url"],
+    })
+
+
+@app.get("/portfolio/<github_login>/projects/<category>/<int:project_id>/code/live/snapshot")
+def project_code_live_snapshot(github_login: str, category: str, project_id: int):
+    with _db() as conn:
+        project = conn.execute(
+            "SELECT category FROM projects WHERE id=? AND github_login=?",
+            (project_id, github_login),
+        ).fetchone()
+    if not project or (project["category"] or "").strip() != category:
+        return jsonify({"error": "Project not found."}), 404
+    viewer_login = _project_live_login(project_id, github_login)
+    if not viewer_login:
+        return jsonify({"error": "Sign in with an authorized project account to use live updates."}), 401
+    with _db() as conn:
+        rows = conn.execute(
+            "SELECT file_path, content, revision, updated_by, updated_at FROM project_live_drafts WHERE project_id=? ORDER BY file_path LIMIT 2000",
+            (project_id,),
+        ).fetchall()
+    return jsonify({"drafts": [dict(row) for row in rows]})
 
 
 @app.post("/portfolio/<github_login>/projects/<category>/<int:project_id>/code/commit")
