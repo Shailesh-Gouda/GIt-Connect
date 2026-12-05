@@ -17,6 +17,8 @@
   <main class="hero"><div class="hero-inner portfolio"><div class="card">
     <h1>Collaborations</h1>
     <p class="muted">Accepting here records your choice. GitHub also asks you to accept repository access before you can edit its code.</p>
+    <p><a class="course-btn" href="{{ url_for('portfolio_projects', github_login=login) }}">Send an invite from your projects</a></p>
+    <p class="muted">Open a project category, then choose “Send collaboration invite” on a project with a GitHub repository.</p>
     {% for item in collaborations %}
       <article class="item">
         <h2>{{ item.project_name }}</h2>
