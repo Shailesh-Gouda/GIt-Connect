@@ -6,6 +6,10 @@
   const frame = document.querySelector("[data-preview-frame]");
   if (!textarea || !frame) return;
 
+  window.addEventListener("project-live-update", () => {
+    frame.src = frame.src;
+  });
+
   const codePath = (body.dataset.codePath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   const selectedFile = (body.dataset.selectedFile || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   const assetBase = (body.dataset.previewAsset || "").trim();

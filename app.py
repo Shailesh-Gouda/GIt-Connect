@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import urlencode, urlparse
 
-from flask import Flask, flash, redirect, render_template, request, send_from_directory, session, url_for
+from flask import Flask, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 import requests
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import secure_filename
@@ -240,6 +240,19 @@ def _init_db() -> None:
             """
         )
         _ensure_columns(conn, "project_collaborations", {"initiated_by": "TEXT NOT NULL DEFAULT 'owner'"})
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS project_live_drafts (
+              project_id INTEGER NOT NULL,
+              file_path TEXT NOT NULL,
+              content TEXT NOT NULL,
+              revision INTEGER NOT NULL DEFAULT 1,
+              updated_by TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              PRIMARY KEY(project_id, file_path)
+            )
+            """
+        )
 
 
 def _ensure_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
@@ -2149,6 +2162,17 @@ def view_project_code(github_login: str, category: str, project_id: int):
             flash(err2 or "Could not load that file.", "error")
             content = None
 
+    live_revision = 0
+    if can_edit and selected:
+        with _db() as conn:
+            live_draft = conn.execute(
+                "SELECT content, revision FROM project_live_drafts WHERE project_id=? AND file_path=?",
+                (project_id, selected),
+            ).fetchone()
+        if live_draft:
+            content = live_draft["content"]
+            live_revision = live_draft["revision"]
+
     is_web_file = bool(selected) and selected.lower().endswith((".html", ".css", ".js"))
     pages_url = (project.get("pages_url") or "").strip() or None
 
@@ -2165,6 +2189,7 @@ def view_project_code(github_login: str, category: str, project_id: int):
         files=files,
         selected_file=selected,
         content=content,
+        live_revision=live_revision,
         can_edit=can_edit,
         is_web_file=is_web_file,
         has_preview=bool(preview_file),
@@ -2339,6 +2364,74 @@ def decline_collaboration(collaboration_id: int):
     return redirect(url_for("collaborations"))
 
 
+@app.route("/portfolio/<github_login>/projects/<category>/<int:project_id>/code/live", methods=["GET", "POST"])
+def project_code_live_draft(github_login: str, category: str, project_id: int):
+    token, viewer_login = _require_login()
+    if not token or not viewer_login:
+        return jsonify({"error": "Login with GitHub to use live updates."}), 401
+
+    with _db() as conn:
+        project = conn.execute(
+            "SELECT id, category, code_path FROM projects WHERE id=? AND github_login=?",
+            (project_id, github_login),
+        ).fetchone()
+    if not project or (project["category"] or "").strip() != category:
+        return jsonify({"error": "Project not found."}), 404
+    if viewer_login.lower() != github_login.lower() and not _is_project_collaborator(project_id, viewer_login):
+        return jsonify({"error": "You do not have write access to this project."}), 403
+
+    code_path = (project["code_path"] or "").strip().strip("/")
+    file_path = (request.args.get("file_path") if request.method == "GET" else (request.get_json(silent=True) or {}).get("file_path")) or ""
+    file_path = file_path.replace("\\", "/").strip("/")
+    if not code_path or not file_path or not _is_safe_project_path(code_path, file_path):
+        return jsonify({"error": "Invalid project file."}), 400
+
+    if request.method == "GET":
+        with _db() as conn:
+            row = conn.execute(
+                "SELECT content, revision, updated_by, updated_at FROM project_live_drafts WHERE project_id=? AND file_path=?",
+                (project_id, file_path),
+            ).fetchone()
+        if not row:
+            return jsonify({"content": None, "revision": 0})
+        return jsonify(dict(row))
+
+    payload = request.get_json(silent=True) or {}
+    content = payload.get("content")
+    try:
+        expected_revision = int(payload.get("revision", -1))
+    except (TypeError, ValueError):
+        expected_revision = -1
+    if not isinstance(content, str):
+        return jsonify({"error": "Code content must be text."}), 400
+    if len(content.encode("utf-8")) > 800_000:
+        return jsonify({"error": "Content is too large for live updates."}), 413
+    if expected_revision < 0:
+        return jsonify({"error": "A current revision is required."}), 400
+
+    now = datetime.now(timezone.utc).isoformat()
+    with _db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT content, revision, updated_by, updated_at FROM project_live_drafts WHERE project_id=? AND file_path=?",
+            (project_id, file_path),
+        ).fetchone()
+        current_revision = row["revision"] if row else 0
+        if current_revision != expected_revision:
+            response = {"error": "A newer live version is available.", "content": row["content"] if row else None,
+                        "revision": current_revision, "updated_by": row["updated_by"] if row else None}
+            return jsonify(response), 409
+        new_revision = current_revision + 1
+        conn.execute(
+            """INSERT INTO project_live_drafts (project_id, file_path, content, revision, updated_by, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(project_id, file_path) DO UPDATE SET content=excluded.content, revision=excluded.revision,
+                 updated_by=excluded.updated_by, updated_at=excluded.updated_at""",
+            (project_id, file_path, content, new_revision, viewer_login, now),
+        )
+    return jsonify({"content": content, "revision": new_revision, "updated_by": viewer_login, "updated_at": now})
+
+
 @app.post("/portfolio/<github_login>/projects/<category>/<int:project_id>/code/commit")
 def commit_project_code(github_login: str, category: str, project_id: int):
     token, session_login = _require_login()
@@ -2410,6 +2503,12 @@ def commit_project_code(github_login: str, category: str, project_id: int):
     if not ok:
         flash(err or "Commit failed.", "error")
     else:
+        with _db() as conn:
+            conn.execute(
+                """UPDATE project_live_drafts SET content=?, revision=revision+1, updated_by=?, updated_at=?
+                   WHERE project_id=? AND file_path=?""",
+                (new_content, session_login, datetime.now(timezone.utc).isoformat(), project_id, file_path),
+            )
         flash("Committed to GitHub.", "info")
 
     return redirect(
@@ -2849,9 +2948,11 @@ def preview_project(github_login: str, category: str, project_id: int):
         return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category_name))
 
     token = session.get("token")
-    can_edit = session.get("github_login") == github_login and token is not None
+    viewer_login = session.get("github_login") or ""
+    can_edit = viewer_login == github_login and token is not None
+    can_access = bool(token and (can_edit or _is_project_collaborator(project_id, viewer_login)))
     visibility = (project.get("visibility") or "public").strip().lower()
-    if visibility == "private" and not can_edit:
+    if visibility == "private" and not can_access:
         flash("Preview is private.", "error")
         return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category_name))
 
@@ -2866,9 +2967,9 @@ def preview_project(github_login: str, category: str, project_id: int):
     if selected and not _is_safe_project_path(code_path, selected):
         selected = ""
 
-    ok, files, err = _gh_list_files_in_prefix(token if can_edit else None, github_login, repo_name, code_path)
+    ok, files, err = _gh_list_files_in_prefix(token if can_access else None, github_login, repo_name, code_path)
     if not ok or files is None:
-        if can_edit:
+        if can_access:
             flash(err or "Could not list project files.", "error")
             return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category_name))
         files = [selected] if selected else []
@@ -2926,9 +3027,10 @@ def preview_project_render(github_login: str, category: str, project_id: int):
         return "Not found", 404
 
     token = session.get("token")
-    can_edit = session.get("github_login") == github_login and token is not None
+    viewer_login = session.get("github_login") or ""
+    can_access = bool(token and (viewer_login == github_login or _is_project_collaborator(project_id, viewer_login)))
     visibility = (project.get("visibility") or "public").strip().lower()
-    if visibility == "private" and not can_edit:
+    if visibility == "private" and not can_access:
         return "Forbidden", 403
 
     code_repo_url = (project.get("code_repo_url") or "").strip()
@@ -2941,9 +3043,19 @@ def preview_project_render(github_login: str, category: str, project_id: int):
     if not selected or not _is_safe_project_path(code_path, selected) or not selected.lower().endswith(".html"):
         selected = f"{code_path}/index.html"
 
-    ok, html, err = _gh_get_text_file(token if can_edit else None, github_login, repo_name, selected)
-    if not ok or html is None:
-        return err or "Could not load HTML", 400
+    draft = None
+    if can_access:
+        with _db() as conn:
+            draft = conn.execute(
+                "SELECT content FROM project_live_drafts WHERE project_id=? AND file_path=?",
+                (project_id, selected),
+            ).fetchone()
+    if draft:
+        html = draft["content"]
+    else:
+        ok, html, err = _gh_get_text_file(token if can_access else None, github_login, repo_name, selected)
+        if not ok or html is None:
+            return err or "Could not load HTML", 400
 
     asset_base = url_for(
         "preview_project_asset",
@@ -2985,9 +3097,10 @@ def preview_project_asset(github_login: str, category: str, project_id: int):
         return "Not found", 404
 
     token = session.get("token")
-    can_edit = session.get("github_login") == github_login and token is not None
+    viewer_login = session.get("github_login") or ""
+    can_access = bool(token and (viewer_login == github_login or _is_project_collaborator(project_id, viewer_login)))
     visibility = (project.get("visibility") or "public").strip().lower()
-    if visibility == "private" and not can_edit:
+    if visibility == "private" and not can_access:
         return "Forbidden", 403
 
     code_repo_url = (project.get("code_repo_url") or "").strip()
@@ -3000,23 +3113,33 @@ def preview_project_asset(github_login: str, category: str, project_id: int):
     if not requested or not _is_safe_project_path(code_path, requested):
         return "Bad request", 400
 
-    api_url = f"https://api.github.com/repos/{github_login}/{repo_name}/contents/{requested}"
-    res = requests.get(api_url, headers=_gh_headers_optional(token if can_edit else None), timeout=15)
-    if not res.ok:
-        return "Not found", 404
+    draft = None
+    if can_access:
+        with _db() as conn:
+            draft = conn.execute(
+                "SELECT content FROM project_live_drafts WHERE project_id=? AND file_path=?",
+                (project_id, requested),
+            ).fetchone()
+    if draft:
+        raw = draft["content"].encode("utf-8")
+    else:
+        api_url = f"https://api.github.com/repos/{github_login}/{repo_name}/contents/{requested}"
+        res = requests.get(api_url, headers=_gh_headers_optional(token if can_access else None), timeout=15)
+        if not res.ok:
+            return "Not found", 404
 
-    try:
-        data = res.json() or {}
-    except Exception:
-        return "Invalid response", 502
-    content_b64 = data.get("content") or ""
-    if data.get("encoding") != "base64" or not content_b64:
-        return "Unsupported", 415
+        try:
+            data = res.json() or {}
+        except Exception:
+            return "Invalid response", 502
+        content_b64 = data.get("content") or ""
+        if data.get("encoding") != "base64" or not content_b64:
+            return "Unsupported", 415
 
-    try:
-        raw = base64.b64decode(content_b64.encode("utf-8"), validate=False)
-    except Exception:
-        return "Decode failed", 400
+        try:
+            raw = base64.b64decode(content_b64.encode("utf-8"), validate=False)
+        except Exception:
+            return "Decode failed", 400
 
     from flask import Response
 

@@ -1023,6 +1023,20 @@
   gap: 10px;
 }
 
+.code-head-actions .share-actions {
+  position: relative;
+  top: auto;
+  right: auto;
+}
+
+.code-head-actions .share-btn {
+  width: auto;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+
 .code-head-actions > a,
 .code-head-actions > button {
   min-height: 36px;
@@ -1278,6 +1292,22 @@
 
 .code-edit {
   padding: 14px;
+}
+
+.code-live-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.code-live-controls [data-live-status] {
+  flex: 1 1 280px;
+}
+
+.code-live-controls [data-live-use-latest] {
+  padding: 8px 12px;
 }
 
 .code-edit textarea {

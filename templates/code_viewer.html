@@ -10,6 +10,8 @@
   <script src="{{ url_for('static', filename='search.js') }}" defer></script>
   <script src="{{ url_for('static', filename='nav_titles.js') }}" defer></script>
   <script src="{{ url_for('static', filename='code_copy.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='share.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='code_live_sync.js') }}" defer></script>
   <script src="{{ url_for('static', filename='code_fullscreen.js') }}" defer></script>
   <script src="{{ url_for('static', filename='code_split.js') }}" defer></script>
   <script src="{{ url_for('static', filename='code_live_preview.js') }}" defer></script>
@@ -215,23 +217,38 @@
             {% endif %}
             <button class="code-fullscreen" type="button" data-code-fullscreen aria-label="Full screen" aria-pressed="false">⤢</button>
             <button class="code-copy" type="button" data-copy-code>Copy</button>
+            <details class="share-actions" data-share data-share-url="{{ request.url }}" data-share-title="{{ project_name }}">
+              <summary class="share-btn" aria-label="Share project">Share</summary>
+              <div class="share-panel" role="menu" aria-label="Share project options">
+                <button class="share-item" type="button" data-native-share>Share project link</button>
+                <button class="share-item" type="button" data-copy-text data-copy-value="{{ request.url }}">Copy project link</button>
+                <button class="share-item" type="button" data-copy-text data-copy-value="https://github.com/{{ github_login }}/{{ repo_name }}.git">Copy GitHub clone URL</button>
+                <a class="share-item" href="vscode://vscode.git/clone?url={{ ('https://github.com/' ~ github_login ~ '/' ~ repo_name ~ '.git')|urlencode }}">Clone in VS Code</a>
+                <a class="share-item" href="https://vscode.dev/github/{{ github_login }}/{{ repo_name }}" target="_blank" rel="noreferrer">Open in VS Code Web</a>
+              </div>
+            </details>
           </div>
         </div>
         <div class="code-workspace" data-code-workspace>
           <div class="code-pane">
             {% if can_edit and selected_file %}
-              <form class="code-edit" method="POST" action="{{ url_for('commit_project_code', github_login=github_login, category=category, project_id=project_id) }}">
+              <form class="code-edit" method="POST" action="{{ url_for('commit_project_code', github_login=github_login, category=category, project_id=project_id) }}" data-live-sync data-live-url="{{ url_for('project_code_live_draft', github_login=github_login, category=category, project_id=project_id) }}" data-live-revision="{{ live_revision }}">
                 <input type="hidden" name="file_path" value="{{ selected_file }}" />
                 <div class="field">
                   <label>Edit code</label>
                   <textarea name="content" rows="18">{% if content is not none %}{{ content }}{% endif %}</textarea>
                 </div>
+                <div class="code-live-controls">
+                  <button class="course-btn" type="button" data-live-toggle aria-pressed="true">Live updates: On</button>
+                  <span class="hint" data-live-status>Changes sync to this project’s collaborators without publishing to GitHub.</span>
+                  <button class="course-btn" type="button" data-live-use-latest hidden>Load latest shared version</button>
+                </div>
                 <div class="field field--commit">
                   <label class="field-label">Commit message</label>
                   <input type="text" name="message" placeholder="what you commit" class="field-input commit-input" />
                 </div>
-                <button class="course-btn commit-btn" type="submit">Commit</button>
-                <p class="hint">Commits directly to GitHub.</p>
+                <button class="course-btn commit-btn" type="submit">Commit to GitHub</button>
+                <p class="hint">Live drafts stay in Git-Connect. Commit to GitHub only when you want to publish them to the repository.</p>
               </form>
             {% else %}
               <pre class="code-pre" data-code-pre><code>{% if content is not none %}{{ content }}{% else %}Select a file to view.{% endif %}</code></pre>
