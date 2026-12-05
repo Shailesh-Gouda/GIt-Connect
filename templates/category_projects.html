@@ -164,6 +164,11 @@
                     <p class="hint">They need to accept the invite in Git-Connect and GitHub before they can commit changes.</p>
                   </form>
                 </details>
+              {% elif can_request and project.code_repo_url and project.visibility != 'private' %}
+                <form class="form" method="POST" action="{{ url_for('request_project_collaboration', github_login=github_login, category=category, project_id=project.id) }}">
+                  <button class="course-btn" type="submit">Request to collaborate</button>
+                  <p class="hint">The project owner must approve your request. If approved, GitHub will send you a repository invitation.</p>
+                </form>
               {% endif %}
             </div>
 

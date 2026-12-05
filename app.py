@@ -233,11 +233,13 @@ def _init_db() -> None:
               collaborator_login TEXT NOT NULL,
               permission TEXT NOT NULL DEFAULT 'write',
               status TEXT NOT NULL DEFAULT 'pending',
+              initiated_by TEXT NOT NULL DEFAULT 'owner',
               created_at TEXT NOT NULL,
               UNIQUE(project_id, collaborator_login)
             )
             """
         )
+        _ensure_columns(conn, "project_collaborations", {"initiated_by": "TEXT NOT NULL DEFAULT 'owner'"})
 
 
 def _ensure_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
@@ -1763,6 +1765,7 @@ def portfolio_projects_category(github_login: str, category: str):
         repo_name=repo_name,
         repo_url=repo_url,
         can_edit=can_edit,
+        can_request=bool(session.get("token") and session.get("github_login") and session.get("github_login") != github_login),
     )
 
 
@@ -2207,12 +2210,45 @@ def invite_project_collaborator(github_login: str, category: str, project_id: in
 
     with _db() as conn:
         conn.execute(
-            """INSERT INTO project_collaborations (project_id, owner_login, collaborator_login, permission, status, created_at)
-               VALUES (?, ?, ?, 'write', 'pending', ?) ON CONFLICT(project_id, collaborator_login)
-               DO UPDATE SET status='pending', permission='write', created_at=excluded.created_at""",
+            """INSERT INTO project_collaborations (project_id, owner_login, collaborator_login, permission, status, initiated_by, created_at)
+               VALUES (?, ?, ?, 'write', 'pending', 'owner', ?) ON CONFLICT(project_id, collaborator_login)
+               DO UPDATE SET status='pending', permission='write', initiated_by='owner', created_at=excluded.created_at""",
             (project_id, github_login, collaborator, datetime.now(timezone.utc).isoformat()),
         )
     flash(f"GitHub sent {collaborator} a repository invitation. They must accept it on GitHub to edit code.", "info")
+    return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
+
+
+@app.post("/portfolio/<github_login>/projects/<category>/<int:project_id>/collaborators/request")
+def request_project_collaboration(github_login: str, category: str, project_id: int):
+    token, requester_login = _require_login()
+    if not token or not requester_login:
+        flash("Please login with GitHub to request collaboration.", "error")
+        return redirect(url_for("developer"))
+    if requester_login.lower() == github_login.lower():
+        flash("You already own this project. Use its invite form to invite another developer.", "info")
+        return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
+
+    with _db() as conn:
+        project = conn.execute(
+            "SELECT id, code_repo_url, visibility FROM projects WHERE id=? AND github_login=? AND category=?",
+            (project_id, github_login, category),
+        ).fetchone()
+    if not project or (project["visibility"] or "public").strip().lower() == "private":
+        flash("This project is unavailable for collaboration requests.", "error")
+        return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
+    if not _parse_github_repo_name(project["code_repo_url"] or "", github_login):
+        flash("This project does not have a GitHub repository to collaborate on.", "error")
+        return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
+
+    with _db() as conn:
+        conn.execute(
+            """INSERT INTO project_collaborations (project_id, owner_login, collaborator_login, permission, status, initiated_by, created_at)
+               VALUES (?, ?, ?, 'write', 'pending', 'collaborator', ?) ON CONFLICT(project_id, collaborator_login)
+               DO UPDATE SET status='pending', permission='write', initiated_by='collaborator', created_at=excluded.created_at""",
+            (project_id, github_login, requester_login, datetime.now(timezone.utc).isoformat()),
+        )
+    flash(f"Your collaboration request was sent to {github_login}.", "info")
     return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
 
 
@@ -2224,7 +2260,7 @@ def collaborations():
         return redirect(url_for("developer"))
     with _db() as conn:
         rows = conn.execute(
-            """SELECT c.id, c.project_id, c.owner_login, c.collaborator_login, c.permission, c.status,
+            """SELECT c.id, c.project_id, c.owner_login, c.collaborator_login, c.permission, c.status, c.initiated_by,
                       p.name AS project_name, p.category
                FROM project_collaborations c JOIN projects p ON p.id = c.project_id
                WHERE c.collaborator_login = ? OR c.owner_login = ? ORDER BY c.id DESC""",
@@ -2239,14 +2275,52 @@ def accept_collaboration(collaboration_id: int):
     if not token or not login:
         return redirect(url_for("developer"))
     with _db() as conn:
-        cur = conn.execute(
-            "UPDATE project_collaborations SET status='accepted' WHERE id=? AND collaborator_login=? AND status='pending'",
-            (collaboration_id, login),
-        )
-    if cur.rowcount:
-        flash("Request accepted. Accept the separate GitHub repository invitation before editing the shared code.", "info")
-    else:
+        row = conn.execute(
+            """SELECT c.*, p.code_repo_url FROM project_collaborations c
+               JOIN projects p ON p.id=c.project_id WHERE c.id=?""",
+            (collaboration_id,),
+        ).fetchone()
+    if not row or row["status"] != "pending":
         flash("This request is unavailable or was already handled.", "error")
+        return redirect(url_for("collaborations"))
+
+    if row["initiated_by"] == "collaborator":
+        if row["owner_login"].lower() != login.lower():
+            flash("Only the project owner can approve this request.", "error")
+            return redirect(url_for("collaborations"))
+        repo_name = _parse_github_repo_name(row["code_repo_url"] or "", row["owner_login"])
+        if not repo_name:
+            flash("The project no longer has a GitHub repository to share.", "error")
+            return redirect(url_for("collaborations"))
+        gh_response = requests.put(
+            f"https://api.github.com/repos/{row['owner_login']}/{repo_name}/collaborators/{row['collaborator_login']}",
+            headers=_gh_headers(token), json={"permission": "push"}, timeout=15,
+        )
+        if gh_response.status_code not in (201, 204):
+            flash("GitHub could not send repository access. Check that your account can manage collaborators.", "error")
+            return redirect(url_for("collaborations"))
+        with _db() as conn:
+            cur = conn.execute(
+                "UPDATE project_collaborations SET status='accepted' WHERE id=? AND owner_login=? AND status='pending' AND initiated_by='collaborator'",
+                (collaboration_id, login),
+            )
+        if cur.rowcount:
+            flash(f"Request approved. GitHub sent {row['collaborator_login']} a repository invitation; they must accept it on GitHub.", "info")
+        else:
+            flash("This request was already handled.", "error")
+    else:
+        if row["collaborator_login"].lower() != login.lower():
+            flash("Only the invited developer can accept this request.", "error")
+            return redirect(url_for("collaborations"))
+        with _db() as conn:
+            cur = conn.execute(
+                "UPDATE project_collaborations SET status='accepted' WHERE id=? AND collaborator_login=? AND status='pending' AND initiated_by='owner'",
+                (collaboration_id, login),
+            )
+        if cur.rowcount:
+            flash("Request accepted. Accept the separate GitHub repository invitation before editing the shared code.", "info")
+        else:
+            flash("This request was already handled.", "error")
     return redirect(url_for("collaborations"))
 
 
@@ -2257,8 +2331,9 @@ def decline_collaboration(collaboration_id: int):
         return redirect(url_for("developer"))
     with _db() as conn:
         conn.execute(
-            "UPDATE project_collaborations SET status='declined' WHERE id=? AND collaborator_login=? AND status='pending'",
-            (collaboration_id, login),
+            """UPDATE project_collaborations SET status='declined' WHERE id=? AND status='pending'
+               AND ((initiated_by='owner' AND collaborator_login=?) OR (initiated_by='collaborator' AND owner_login=?))""",
+            (collaboration_id, login, login),
         )
     flash("Collaboration request declined.", "info")
     return redirect(url_for("collaborations"))

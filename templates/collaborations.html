@@ -17,14 +17,17 @@
   <main class="hero"><div class="hero-inner portfolio"><div class="card">
     <h1>Collaborations</h1>
     <p class="muted">Accepting here records your choice. GitHub also asks you to accept repository access before you can edit its code.</p>
-    <p><a class="course-btn" href="{{ url_for('portfolio_projects', github_login=login) }}">Send an invite from your projects</a></p>
-    <p class="muted">Open a project category, then choose “Send collaboration invite” on a project with a GitHub repository.</p>
+    <p><a class="course-btn" href="{{ url_for('portfolio_projects', github_login=login) }}">Browse projects to request collaboration</a></p>
     {% for item in collaborations %}
       <article class="item">
         <h2>{{ item.project_name }}</h2>
         <p>{{ item.owner_login }} · {{ item.category }} · {{ item.permission }} access</p>
         <p>Status: <strong>{{ item.status }}</strong></p>
-        {% if item.collaborator_login == login and item.status == 'pending' %}
+        {% if item.initiated_by == 'collaborator' and item.owner_login == login and item.status == 'pending' %}
+          <p class="muted">{{ item.collaborator_login }} wants to collaborate on this project.</p>
+          <form method="POST" action="{{ url_for('accept_collaboration', collaboration_id=item.id) }}" style="display:inline"><button class="course-btn" type="submit">Approve request</button></form>
+          <form method="POST" action="{{ url_for('decline_collaboration', collaboration_id=item.id) }}" style="display:inline"><button class="course-btn course-btn--danger" type="submit">Decline</button></form>
+        {% elif item.initiated_by == 'owner' and item.collaborator_login == login and item.status == 'pending' %}
           <form method="POST" action="{{ url_for('accept_collaboration', collaboration_id=item.id) }}" style="display:inline"><button class="course-btn" type="submit">Accept</button></form>
           <form method="POST" action="{{ url_for('decline_collaboration', collaboration_id=item.id) }}" style="display:inline"><button class="course-btn course-btn--danger" type="submit">Decline</button></form>
         {% elif item.status == 'accepted' %}
