@@ -115,14 +115,10 @@
     {% endwith %}
 
     {% if can_edit %}
-      <section class="home-inbox portfolio-inbox" aria-labelledby="portfolio-inbox-title">
-        <div><span class="inbox-eyebrow">Collaboration inbox</span>
-          {% if incoming_collaborations %}
-            <h2 id="portfolio-inbox-title">You have {{ incoming_collaborations|length }} request{{ '' if incoming_collaborations|length == 1 else 's' }}</h2>
-            {% for item in incoming_collaborations %}<p><strong>{% if item.initiated_by == 'owner' %}{{ item.owner_login }}{% else %}{{ item.collaborator_login }}{% endif %}</strong> {% if item.initiated_by == 'owner' %}invited you to{% else %}requested to join{% endif %} <strong>{{ item.project_name }}</strong>{% if item.message %}: “{{ item.message }}”{% endif %}</p>{% endfor %}
-          {% else %}<h2 id="portfolio-inbox-title">No new requests</h2><p>Collaboration requests and messages will show here.</p>{% endif %}
-        </div><a class="btn btn-dev" href="{{ url_for('collaborations') }}">Open inbox</a>
-      </section>
+      <a class="portfolio-message-button" href="{{ url_for('collaborations') }}" aria-label="Open collaboration messages; {{ incoming_collaborations|length }} pending">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.75h16a1.75 1.75 0 0 1 1.75 1.75v9A1.75 1.75 0 0 1 20 18.25H9l-5.25 3v-13.75A1.75 1.75 0 0 1 5.5 5.75Zm.7 2 7.3 5.1 7.3-5.1"/></svg>
+        <span class="portfolio-message-count" aria-label="{{ incoming_collaborations|length }} pending messages">{{ incoming_collaborations|length }}</span>
+      </a>
     {% endif %}
 
     <section class="profile-hero profile-hero--center">
