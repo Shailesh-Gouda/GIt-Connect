@@ -1326,19 +1326,7 @@ def _project_live_login(project_id: int, owner_login: str) -> str | None:
 # 🏠 HOME PAGE
 @app.route("/")
 def home():
-    login = session.get("github_login")
-    incoming = []
-    if login:
-        with _db() as conn:
-            incoming = [dict(r) for r in conn.execute(
-                """SELECT c.id, c.owner_login, c.collaborator_login, c.initiated_by, c.message,
-                          p.name AS project_name, p.category
-                   FROM project_collaborations c JOIN projects p ON p.id=c.project_id
-                   WHERE c.status='pending' AND ((c.initiated_by='owner' AND c.collaborator_login=?)
-                     OR (c.initiated_by='collaborator' AND c.owner_login=?))
-                   ORDER BY c.id DESC LIMIT 4""", (login, login),
-            ).fetchall()]
-    return render_template("1.html", incoming_collaborations=incoming)
+    return render_template("1.html")
 
 
 # 👨‍💻 Developer
@@ -1701,6 +1689,19 @@ def portfolio(github_login: str):
             }
         ]
 
+    incoming_collaborations = []
+    if session.get("token") and (session.get("github_login") or "").lower() == github_login.lower():
+        login = session.get("github_login")
+        with _db() as conn:
+            incoming_collaborations = [dict(r) for r in conn.execute(
+                """SELECT c.id, c.owner_login, c.collaborator_login, c.initiated_by, c.message,
+                          p.name AS project_name, p.category
+                   FROM project_collaborations c JOIN projects p ON p.id=c.project_id
+                   WHERE c.status='pending' AND ((c.initiated_by='owner' AND c.collaborator_login=?)
+                     OR (c.initiated_by='collaborator' AND c.owner_login=?))
+                   ORDER BY c.id DESC LIMIT 4""", (login, login),
+            ).fetchall()]
+
     return render_template(
         "4.html",
         name=data.get("name") or github_login,
@@ -1734,6 +1735,7 @@ def portfolio(github_login: str):
         notes=notes,
         github_login=github_login,
         can_edit=(session.get("github_login") == github_login and session.get("token") is not None),
+        incoming_collaborations=incoming_collaborations,
     )
 
 
@@ -2197,11 +2199,24 @@ def view_project_code(github_login: str, category: str, project_id: int):
         return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category_name))
 
     token = session.get("token")
-    viewer_login = session.get("github_login")
-    can_edit = bool(token and (viewer_login == github_login or _is_project_collaborator(project_id, viewer_login or "")))
+    viewer_login = session.get("github_login") or ""
+    is_project_owner = bool(token and viewer_login.lower() == github_login.lower())
+    is_project_collaborator = bool(token and _is_project_collaborator(project_id, viewer_login))
+    can_access_project = is_project_owner or is_project_collaborator
+    allowed_files = []
+    if is_project_collaborator and not is_project_owner:
+        with _db() as conn:
+            access = conn.execute(
+                "SELECT allowed_files FROM project_collaborations WHERE project_id=? AND collaborator_login=? AND status='accepted'",
+                (project_id, viewer_login),
+            ).fetchone()
+        try:
+            allowed_files = json.loads(access["allowed_files"] or "[]") if access else []
+        except (TypeError, json.JSONDecodeError):
+            allowed_files = []
     visibility = (project.get("visibility") or "public").strip().lower()
 
-    if visibility == "private" and not can_edit:
+    if visibility == "private" and not can_access_project:
         flash("Code is private.", "error")
         return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category_name))
 
@@ -2216,10 +2231,10 @@ def view_project_code(github_login: str, category: str, project_id: int):
     if selected and not (selected == code_path or selected.startswith(code_path + "/")):
         selected = ""
 
-    ok, files, err = _gh_list_files_in_prefix(token if can_edit else None, github_login, repo_name, code_path)
+    ok, files, err = _gh_list_files_in_prefix(token if can_access_project else None, github_login, repo_name, code_path)
     if not ok or files is None:
         # For public viewers, degrade gracefully: still allow viewing a direct file URL.
-        if can_edit:
+        if can_access_project:
             flash(err or "Could not list project files.", "error")
             return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category_name))
         files = [selected] if selected else []
@@ -2242,13 +2257,14 @@ def view_project_code(github_login: str, category: str, project_id: int):
 
     content = None
     if selected:
-        ok2, text, err2 = _gh_get_text_file(token if can_edit else None, github_login, repo_name, selected)
+        ok2, text, err2 = _gh_get_text_file(token if can_access_project else None, github_login, repo_name, selected)
         if ok2:
             content = text
         else:
             flash(err2 or "Could not load that file.", "error")
             content = None
 
+    can_edit = bool(is_project_owner or (is_project_collaborator and (not allowed_files or selected in allowed_files)))
     live_revision = 0
     if can_edit and selected:
         with _db() as conn:
@@ -2285,6 +2301,8 @@ def view_project_code(github_login: str, category: str, project_id: int):
         visibility=visibility,
         pages_url=pages_url,
         can_manage=(viewer_login == github_login),
+        is_collaborator=is_project_collaborator and not is_project_owner,
+        allowed_files=allowed_files,
     )
 
 

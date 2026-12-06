@@ -114,6 +114,17 @@
       {% endif %}
     {% endwith %}
 
+    {% if can_edit %}
+      <section class="home-inbox portfolio-inbox" aria-labelledby="portfolio-inbox-title">
+        <div><span class="inbox-eyebrow">Collaboration inbox</span>
+          {% if incoming_collaborations %}
+            <h2 id="portfolio-inbox-title">You have {{ incoming_collaborations|length }} request{{ '' if incoming_collaborations|length == 1 else 's' }}</h2>
+            {% for item in incoming_collaborations %}<p><strong>{% if item.initiated_by == 'owner' %}{{ item.owner_login }}{% else %}{{ item.collaborator_login }}{% endif %}</strong> {% if item.initiated_by == 'owner' %}invited you to{% else %}requested to join{% endif %} <strong>{{ item.project_name }}</strong>{% if item.message %}: “{{ item.message }}”{% endif %}</p>{% endfor %}
+          {% else %}<h2 id="portfolio-inbox-title">No new requests</h2><p>Collaboration requests and messages will show here.</p>{% endif %}
+        </div><a class="btn btn-dev" href="{{ url_for('collaborations') }}">Open inbox</a>
+      </section>
+    {% endif %}
+
     <section class="profile-hero profile-hero--center">
       {% if profile_pic %}
         <img src="{{ profile_pic }}" class="profile-img" alt="Profile photo" />
@@ -136,6 +147,24 @@
           <span aria-hidden="true"></span> Explore Projects
         </a>
       {% endif %}
+    </section>
+
+    <section class="section-plain portfolio-projects-visible" aria-labelledby="portfolio-projects-title">
+      <div class="portfolio-projects-heading"><div><span class="inbox-eyebrow">Work</span><h2 id="portfolio-projects-title">Projects</h2></div>
+        <a class="course-btn" href="{{ url_for('portfolio_projects', github_login=github_login) }}">View all projects</a>
+      </div>
+      {% if projects %}
+        <div class="portfolio-project-grid">
+          {% for project in projects[:6] %}
+            <article class="portfolio-project-card">
+              <span class="portfolio-project-category">{{ project.category or 'Project' }}</span>
+              <h3>{{ project.name or project.project_name or 'Untitled project' }}</h3>
+              {% if project.description or project.project_desc %}<p>{{ project.description or project.project_desc }}</p>{% endif %}
+              {% if project.category %}<a href="{{ url_for('portfolio_projects_category', github_login=github_login, category=project.category) }}">Open project <span aria-hidden="true">&rarr;</span></a>{% endif %}
+            </article>
+          {% endfor %}
+        </div>
+      {% else %}<p class="muted">No projects added yet.</p>{% endif %}
     </section>
 
     <section class="section-plain skills">

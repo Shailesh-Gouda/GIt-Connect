@@ -255,6 +255,7 @@
                 <p class="hint">Live drafts stay in Git-Connect. Commit to GitHub only when you want to publish them to the repository.</p>
               </form>
             {% else %}
+              {% if is_collaborator and selected_file and allowed_files and selected_file not in allowed_files %}<p class="file-access-note">View only: this request does not include edit access to this file.</p>{% endif %}
               <pre class="code-pre" data-code-pre><code>{% if content is not none %}{{ content }}{% else %}Select a file to view.{% endif %}</code></pre>
             {% endif %}
           </div>
