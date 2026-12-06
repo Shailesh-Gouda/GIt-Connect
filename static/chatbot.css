@@ -1,0 +1,78 @@
+.gcc-root {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1200;
+  font-family: var(--font-sans, system-ui, sans-serif);
+}
+.gcc-fab {
+  width: 54px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  border: 1px solid hsl(var(--border, 220 25% 18%));
+  border-radius: 50%;
+  background: hsl(var(--sidebar-background, 220 30% 10%));
+  color: hsl(var(--foreground, 210 20% 98%));
+  box-shadow: 0 8px 24px #0005;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.gcc-fab:hover,
+.gcc-fab:focus-visible { outline: 2px solid #58a6ff; outline-offset: 3px; }
+.gcc-panel {
+  position: absolute;
+  right: 0;
+  bottom: 66px;
+  width: min(380px, calc(100vw - 32px));
+  height: min(540px, calc(100dvh - 120px));
+  min-height: 300px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border, 220 25% 18%));
+  border-radius: 16px;
+  background: hsl(var(--card, 220 30% 8%));
+  color: hsl(var(--foreground, 210 20% 98%));
+  box-shadow: 0 18px 54px #0008;
+}
+.gcc-panel[hidden] { display: none !important; }
+.gcc-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 15px; border-bottom: 1px solid hsl(var(--border, 220 25% 18%)); }
+.gcc-title { display: grid; gap: 2px; }
+.gcc-title strong { font-size: 15px; }
+.gcc-title small,.gcc-hint { color: hsl(var(--muted-foreground, 220 15% 75%)); font-size: 11px; }
+.gcc-close { width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: inherit; font-size: 22px; cursor: pointer; }
+.gcc-close:hover { background: hsl(var(--secondary, 220 25% 18%)); }
+.gcc-list { flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+.gcc-msg { max-width: 94%; display: flex; flex-direction: column; gap: 5px; }
+.gcc-user { align-self: flex-end; }
+.gcc-bot { align-self: flex-start; }
+.gcc-bubble { padding: 10px 12px; border-radius: 12px; background: hsl(var(--secondary, 220 25% 18%)); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.gcc-user .gcc-bubble { background: hsl(var(--sidebar-primary, 224.3 76.3% 48%)); color: #fff; }
+.gcc-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.gcc-code { margin-top: 8px; border: 1px solid hsl(var(--border, 220 25% 18%)); border-radius: 9px; overflow: hidden; }
+.gcc-code-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; background: hsl(var(--background, 220 30% 8%)); font-size: 11px; }
+.gcc-actions { display: flex; gap: 5px; }
+.gcc-copy,.gcc-apply { padding: 5px 8px; border: 1px solid hsl(var(--border, 220 25% 18%)); border-radius: 6px; background: hsl(var(--secondary, 220 25% 18%)); color: inherit; font-size: 11px; cursor: pointer; }
+.gcc-code pre { max-height: 260px; overflow: auto; margin: 0; padding: 10px; font: 12px/1.5 var(--font-mono, monospace); white-space: pre; }
+.gcc-code code { font: inherit; }
+.gcc-note,.gcc-meta,.gcc-fb { padding: 5px 8px; color: hsl(var(--muted-foreground, 220 15% 75%)); font-size: 11px; overflow-wrap: anywhere; }
+.gcc-fb { display: flex; gap: 6px; }
+.gcc-fb button { min-width: 26px; border: 1px solid hsl(var(--border, 220 25% 18%)); border-radius: 5px; background: transparent; color: inherit; cursor: pointer; }
+.gcc-form { flex: 0 0 auto; display: flex; align-items: flex-end; gap: 8px; padding: 10px; border-top: 1px solid hsl(var(--border, 220 25% 18%)); }
+.gcc-input { flex: 1; min-width: 0; max-height: 120px; resize: none; padding: 9px 10px; border: 1px solid hsl(var(--border, 220 25% 18%)); border-radius: 9px; background: hsl(var(--background, 220 30% 8%)); color: inherit; font: 13px/1.4 var(--font-sans, system-ui, sans-serif); }
+.gcc-send { min-height: 38px; padding: 0 12px; border: 0; border-radius: 9px; background: #2563eb; color: white; font-weight: 700; cursor: pointer; }
+.gcc-send:disabled { opacity: .55; cursor: wait; }
+.gcc-hint { flex: 0 0 auto; padding: 0 12px 10px; }
+.gcc-root button:focus-visible,.gcc-input:focus-visible { outline: 2px solid #58a6ff; outline-offset: 2px; }
+@media (max-width: 640px) {
+  .gcc-root { right: 78px; bottom: 18px; }
+  .gcc-fab { width: 50px; height: 50px; }
+  .gcc-panel { right: -62px; width: calc(100vw - 32px); height: min(540px, calc(100dvh - 105px)); }
+  body.page-code .gcc-root { right: 16px; }
+  body.page-code .gcc-panel { right: 0; }
+}
+body.page-code .gcc-root { right: 24px; }
+body[data-has-inbox="true"] .gcc-root { right: 92px; }
+@media (max-width: 640px) { body[data-has-inbox="true"] .gcc-root { right: 78px; } }
