@@ -113,6 +113,11 @@ overflow-x: hidden;
 .item {
   min-width: 0;
 }
+
+.home-inbox{width:min(100%,760px);margin:0 auto 28px;padding:18px 20px;display:flex;align-items:center;justify-content:space-between;gap:18px;text-align:left;border:1px solid hsl(var(--ring)/.38);border-left:4px solid hsl(var(--ring));border-radius:14px;background:hsl(var(--card)/.88);box-shadow:0 12px 32px #0002}
+.home-inbox h2{font-size:19px;margin:2px 0 8px}.home-inbox p{margin:4px 0;font-size:14px;overflow-wrap:anywhere}.inbox-eyebrow{color:hsl(var(--muted-foreground));font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}.inbox-count{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;font-size:12px;background:hsl(var(--ring));color:hsl(var(--background))}.home-inbox .btn{white-space:nowrap}.home-inbox-link{display:inline-block;margin:0 auto 24px;font-size:14px}
+.invite-file-list{max-height:190px;overflow:auto;border:1px solid hsl(var(--border));border-radius:10px;padding:10px 12px}.invite-file-list legend{padding:0 5px;font-size:14px;font-weight:650}.invite-file{display:flex;align-items:flex-start;gap:9px;padding:4px 0;font:13px/1.4 var(--font-mono);overflow-wrap:anywhere}.invite-file input{flex:0 0 auto;margin-top:3px;accent-color:hsl(var(--ring))}.collab-message{padding:10px 12px;border-left:3px solid hsl(var(--ring));background:hsl(var(--secondary)/.55);border-radius:6px}textarea{width:100%;font:inherit;color:inherit;background:hsl(var(--input)/.4);border:1px solid hsl(var(--border));border-radius:8px;padding:10px}
+@media(max-width:640px){.home-inbox{align-items:stretch;flex-direction:column}.home-inbox .btn{width:100%;text-align:center}}
 .topbar {
     position: fixed;
     top: 0;

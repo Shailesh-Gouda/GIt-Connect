@@ -49,6 +49,12 @@
       {% endif %}
     {% endwith %}
 
+    {% if incoming_collaborations %}
+      <section class="home-inbox" aria-labelledby="home-inbox-title"><div><span class="inbox-eyebrow">New messages</span><h2 id="home-inbox-title">Collaboration requests <span class="inbox-count">{{ incoming_collaborations|length }}</span></h2>
+        {% for item in incoming_collaborations %}<p><strong>{% if item.initiated_by == 'owner' %}{{ item.owner_login }}{% else %}{{ item.collaborator_login }}{% endif %}</strong> {% if item.initiated_by == 'owner' %}invited you to{% else %}requested to join{% endif %} <strong>{{ item.project_name }}</strong>{% if item.message %}: “{{ item.message }}”{% endif %}</p>{% endfor %}
+      </div><a class="btn btn-dev" href="{{ url_for('collaborations') }}">Review requests</a></section>
+    {% elif session.get('github_login') %}<a class="home-inbox-link" href="{{ url_for('collaborations') }}">Collaboration inbox</a>{% endif %}
+
     <div class="pill">Make Your Profile Pro</div>
 
     <h1 class="hero-title">Welcome to Git Connect</h1>

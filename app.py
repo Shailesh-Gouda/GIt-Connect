@@ -1,4 +1,5 @@
 import os
+import json
 import secrets
 import hashlib
 import sqlite3
@@ -233,6 +234,8 @@ def _init_db() -> None:
               owner_login TEXT NOT NULL,
               collaborator_login TEXT NOT NULL,
               permission TEXT NOT NULL DEFAULT 'write',
+              message TEXT NOT NULL DEFAULT '',
+              allowed_files TEXT NOT NULL DEFAULT '[]',
               status TEXT NOT NULL DEFAULT 'pending',
               initiated_by TEXT NOT NULL DEFAULT 'owner',
               created_at TEXT NOT NULL,
@@ -241,6 +244,10 @@ def _init_db() -> None:
             """
         )
         _ensure_columns(conn, "project_collaborations", {"initiated_by": "TEXT NOT NULL DEFAULT 'owner'"})
+        _ensure_columns(conn, "project_collaborations", {
+            "message": "TEXT NOT NULL DEFAULT ''",
+            "allowed_files": "TEXT NOT NULL DEFAULT '[]'",
+        })
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS project_live_drafts (
@@ -1273,6 +1280,22 @@ def _is_project_collaborator(project_id: int, github_login: str) -> bool:
     return row is not None
 
 
+def _collaborator_can_edit_file(project_id: int, github_login: str, file_path: str) -> bool:
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT allowed_files FROM project_collaborations WHERE project_id=? AND collaborator_login=? AND status='accepted'",
+            (project_id, github_login),
+        ).fetchone()
+    if not row:
+        return False
+    try:
+        allowed = json.loads(row["allowed_files"] or "[]")
+    except (TypeError, json.JSONDecodeError):
+        allowed = []
+    # Empty lists are legacy collaborations created before file permissions existed.
+    return not allowed or file_path in allowed
+
+
 def _project_live_login(project_id: int, owner_login: str) -> str | None:
     session_login = session.get("github_login") or ""
     if session.get("token") and session_login:
@@ -1303,7 +1326,19 @@ def _project_live_login(project_id: int, owner_login: str) -> str | None:
 # 🏠 HOME PAGE
 @app.route("/")
 def home():
-    return render_template("1.html")
+    login = session.get("github_login")
+    incoming = []
+    if login:
+        with _db() as conn:
+            incoming = [dict(r) for r in conn.execute(
+                """SELECT c.id, c.owner_login, c.collaborator_login, c.initiated_by, c.message,
+                          p.name AS project_name, p.category
+                   FROM project_collaborations c JOIN projects p ON p.id=c.project_id
+                   WHERE c.status='pending' AND ((c.initiated_by='owner' AND c.collaborator_login=?)
+                     OR (c.initiated_by='collaborator' AND c.owner_login=?))
+                   ORDER BY c.id DESC LIMIT 4""", (login, login),
+            ).fetchall()]
+    return render_template("1.html", incoming_collaborations=incoming)
 
 
 # 👨‍💻 Developer
@@ -1783,6 +1818,14 @@ def portfolio_projects_category(github_login: str, category: str):
         p["visibility"] = visibility
         code_repo_url = (p.get("code_repo_url") or "").strip()
         code_path = (p.get("code_path") or "").strip()
+        p["collaboration_files"] = []
+        p["collaboration_files_error"] = False
+        if code_repo_url and code_path:
+            repo_for_files = _parse_github_repo_name(code_repo_url, github_login)
+            if repo_for_files:
+                files_ok, project_files, _ = _gh_list_files_in_prefix(token if can_edit else None, github_login, repo_for_files, code_path)
+                p["collaboration_files"] = project_files or []
+                p["collaboration_files_error"] = not files_ok
         image_path = (p.get("image_path") or "").strip()
 
         is_collaborator = _is_project_collaborator(p["id"], session.get("github_login") or "")
@@ -2253,6 +2296,7 @@ def invite_project_collaborator(github_login: str, category: str, project_id: in
         return redirect(url_for("developer"))
 
     collaborator = (request.form.get("collaborator_login") or "").strip()
+    message = (request.form.get("message") or "").strip()[:500]
     if not re.fullmatch(r"[A-Za-z0-9-]{1,39}", collaborator) or collaborator.lower() == github_login.lower():
         flash("Enter another GitHub username.", "error")
         return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
@@ -2265,6 +2309,17 @@ def invite_project_collaborator(github_login: str, category: str, project_id: in
     repo_name = _parse_github_repo_name((project["code_repo_url"] or "") if project else "", github_login) if project else None
     if not repo_name:
         flash("This project has no GitHub repository to share.", "error")
+        return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
+    with _db() as conn:
+        project_row = conn.execute("SELECT code_path FROM projects WHERE id=?", (project_id,)).fetchone()
+    code_path = (project_row["code_path"] or "").strip("/") if project_row else ""
+    files_ok, project_files, _ = _gh_list_files_in_prefix(token, github_login, repo_name, code_path)
+    if not files_ok or not project_files:
+        flash("Could not load this project's files. Try again before sending the invite.", "error")
+        return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
+    allowed_files = [f for f in request.form.getlist("allowed_files") if f in project_files]
+    if not allowed_files:
+        flash("Choose at least one file to allow editing.", "error")
         return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
 
     # Ask GitHub to grant repository write access. GitHub still requires the invitee
@@ -2279,10 +2334,10 @@ def invite_project_collaborator(github_login: str, category: str, project_id: in
 
     with _db() as conn:
         conn.execute(
-            """INSERT INTO project_collaborations (project_id, owner_login, collaborator_login, permission, status, initiated_by, created_at)
-               VALUES (?, ?, ?, 'write', 'pending', 'owner', ?) ON CONFLICT(project_id, collaborator_login)
-               DO UPDATE SET status='pending', permission='write', initiated_by='owner', created_at=excluded.created_at""",
-            (project_id, github_login, collaborator, datetime.now(timezone.utc).isoformat()),
+            """INSERT INTO project_collaborations (project_id, owner_login, collaborator_login, permission, message, allowed_files, status, initiated_by, created_at)
+               VALUES (?, ?, ?, 'write', ?, ?, 'pending', 'owner', ?) ON CONFLICT(project_id, collaborator_login)
+               DO UPDATE SET status='pending', permission='write', message=excluded.message, allowed_files=excluded.allowed_files, initiated_by='owner', created_at=excluded.created_at""",
+            (project_id, github_login, collaborator, message, json.dumps(allowed_files), datetime.now(timezone.utc).isoformat()),
         )
     flash(f"GitHub sent {collaborator} a repository invitation. They must accept it on GitHub to edit code.", "info")
     return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
@@ -2310,12 +2365,26 @@ def request_project_collaboration(github_login: str, category: str, project_id: 
         flash("This project does not have a GitHub repository to collaborate on.", "error")
         return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
 
+    message = (request.form.get("message") or "").strip()[:500]
+    repo_name = _parse_github_repo_name(project["code_repo_url"] or "", github_login)
+    with _db() as conn:
+        project_row = conn.execute("SELECT code_path FROM projects WHERE id=?", (project_id,)).fetchone()
+    code_path = (project_row["code_path"] or "").strip("/") if project_row else ""
+    files_ok, project_files, _ = _gh_list_files_in_prefix(token, github_login, repo_name, code_path)
+    if not files_ok or not project_files:
+        flash("Could not load this project's files. Try again before sending the request.", "error")
+        return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
+    allowed_files = [f for f in request.form.getlist("allowed_files") if f in project_files]
+    if not allowed_files:
+        flash("Choose at least one file to request editing access for.", "error")
+        return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
+
     with _db() as conn:
         conn.execute(
-            """INSERT INTO project_collaborations (project_id, owner_login, collaborator_login, permission, status, initiated_by, created_at)
-               VALUES (?, ?, ?, 'write', 'pending', 'collaborator', ?) ON CONFLICT(project_id, collaborator_login)
-               DO UPDATE SET status='pending', permission='write', initiated_by='collaborator', created_at=excluded.created_at""",
-            (project_id, github_login, requester_login, datetime.now(timezone.utc).isoformat()),
+            """INSERT INTO project_collaborations (project_id, owner_login, collaborator_login, permission, message, allowed_files, status, initiated_by, created_at)
+               VALUES (?, ?, ?, 'write', ?, ?, 'pending', 'collaborator', ?) ON CONFLICT(project_id, collaborator_login)
+               DO UPDATE SET status='pending', permission='write', message=excluded.message, allowed_files=excluded.allowed_files, initiated_by='collaborator', created_at=excluded.created_at""",
+            (project_id, github_login, requester_login, message, json.dumps(allowed_files), datetime.now(timezone.utc).isoformat()),
         )
     flash(f"Your collaboration request was sent to {github_login}.", "info")
     return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
@@ -2329,13 +2398,19 @@ def collaborations():
         return redirect(url_for("developer"))
     with _db() as conn:
         rows = conn.execute(
-            """SELECT c.id, c.project_id, c.owner_login, c.collaborator_login, c.permission, c.status, c.initiated_by,
+            """SELECT c.id, c.project_id, c.owner_login, c.collaborator_login, c.permission, c.message, c.allowed_files, c.status, c.initiated_by,
                       p.name AS project_name, p.category
                FROM project_collaborations c JOIN projects p ON p.id = c.project_id
                WHERE c.collaborator_login = ? OR c.owner_login = ? ORDER BY c.id DESC""",
             (login, login),
         ).fetchall()
-    return render_template("collaborations.html", collaborations=[dict(r) for r in rows], login=login)
+    items = [dict(r) for r in rows]
+    for item in items:
+        try:
+            item["allowed_files"] = json.loads(item.get("allowed_files") or "[]")
+        except (TypeError, json.JSONDecodeError):
+            item["allowed_files"] = []
+    return render_template("collaborations.html", collaborations=items, login=login)
 
 
 @app.post("/collaborations/<int:collaboration_id>/accept")
@@ -2436,6 +2511,9 @@ def project_code_live_draft(github_login: str, category: str, project_id: int):
         if not row:
             return jsonify({"content": None, "revision": 0})
         return jsonify(dict(row))
+
+    if viewer_login.lower() != github_login.lower() and not _collaborator_can_edit_file(project_id, viewer_login, file_path):
+        return jsonify({"error": "You do not have edit access to this file."}), 403
 
     payload = request.get_json(silent=True) or {}
     content = payload.get("content")
@@ -2614,6 +2692,11 @@ def commit_project_code(github_login: str, category: str, project_id: int):
     if not file_path or not _is_safe_project_path(code_path, file_path):
         flash("Invalid file path.", "error")
         return redirect(url_for("view_project_code", github_login=github_login, category=category_name, project_id=project_id))
+
+    if not is_owner:
+        if not _collaborator_can_edit_file(project_id, session_login, file_path):
+            flash("You do not have edit access to this file.", "error")
+            return redirect(url_for("view_project_code", github_login=github_login, category=category_name, project_id=project_id, file=file_path))
 
     if len(new_content.encode("utf-8")) > 800_000:
         flash("Content too large to commit via this UI.", "error")

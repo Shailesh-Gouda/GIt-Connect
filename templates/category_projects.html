@@ -160,12 +160,22 @@
                       <label for="collaborator-{{ project.id }}">GitHub username</label>
                       <input id="collaborator-{{ project.id }}" name="collaborator_login" autocomplete="off" placeholder="their-github-name" required />
                     </div>
+                    <div class="field"><label for="invite-message-{{ project.id }}">Message (optional)</label><textarea id="invite-message-{{ project.id }}" name="message" rows="2" maxlength="500" placeholder="Add a short note"></textarea></div>
+                    <fieldset class="invite-file-list"><legend>Files they can edit</legend>
+                      {% for file in project.collaboration_files %}<label class="invite-file"><input type="checkbox" name="allowed_files" value="{{ file }}"><span>{{ file }}</span></label>
+                      {% else %}<p class="hint">{% if project.collaboration_files_error %}Could not load project files. Refresh and try again.{% else %}No project files found.{% endif %}</p>{% endfor %}
+                    </fieldset>
                     <button class="course-btn" type="submit">Send invite</button>
-                    <p class="hint">They need to accept the invite in Git-Connect and GitHub before they can commit changes.</p>
+                    <p class="hint">Git-Connect limits editing to selected files. GitHub’s invitation grants write access across the repository on GitHub.</p>
                   </form>
                 </details>
               {% elif can_request and project.code_repo_url and project.visibility != 'private' %}
                 <form class="form" method="POST" action="{{ url_for('request_project_collaboration', github_login=github_login, category=category, project_id=project.id) }}">
+                  <div class="field"><label for="request-message-{{ project.id }}">Message (optional)</label><textarea id="request-message-{{ project.id }}" name="message" rows="2" maxlength="500" placeholder="Tell the owner what you would like to help with"></textarea></div>
+                  <fieldset class="invite-file-list"><legend>Files you want to edit</legend>
+                    {% for file in project.collaboration_files %}<label class="invite-file"><input type="checkbox" name="allowed_files" value="{{ file }}"><span>{{ file }}</span></label>
+                    {% else %}<p class="hint">Project files are unavailable right now.</p>{% endfor %}
+                  </fieldset>
                   <button class="course-btn" type="submit">Request to collaborate</button>
                   <p class="hint">The project owner must approve your request. If approved, GitHub will send you a repository invitation.</p>
                 </form>

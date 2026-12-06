@@ -23,6 +23,8 @@
         <h2>{{ item.project_name }}</h2>
         <p>{{ item.owner_login }} · {{ item.category }} · {{ item.permission }} access</p>
         <p>Status: <strong>{{ item.status }}</strong></p>
+        {% if item.message %}<p class="collab-message">{{ item.message }}</p>{% endif %}
+        {% if item.allowed_files %}<p class="muted">Editable/requested files: {{ item.allowed_files|join(', ') }}</p>{% endif %}
         {% if item.initiated_by == 'collaborator' and item.owner_login == login and item.status == 'pending' %}
           <p class="muted">{{ item.collaborator_login }} wants to collaborate on this project.</p>
           <form method="POST" action="{{ url_for('accept_collaboration', collaboration_id=item.id) }}" style="display:inline"><button class="course-btn" type="submit">Approve request</button></form>
