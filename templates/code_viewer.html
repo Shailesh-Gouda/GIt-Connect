@@ -227,11 +227,12 @@
                 <button class="share-item" type="button" data-native-share>Share project link</button>
                 <button class="share-item" type="button" data-copy-text data-copy-value="{{ request.url }}">Copy project link</button>
                 <button class="share-item" type="button" data-copy-text data-copy-value="https://github.com/{{ github_login }}/{{ repo_name }}.git">Copy GitHub clone URL</button>
-                <a class="share-item" href="vscode://vscode.git/clone?url={{ ('https://github.com/' ~ github_login ~ '/' ~ repo_name ~ '.git')|urlencode }}">Clone in VS Code</a>
-                <a class="share-item" href="https://vscode.dev/github/{{ github_login }}/{{ repo_name }}" target="_blank" rel="noreferrer">Open in VS Code Web</a>
-                {% if can_edit %}
-                  <button class="share-item" type="button" data-vscode-live-pair data-pair-url="{{ url_for('create_vscode_live_pairing', github_login=github_login, category=category, project_id=project_id) }}">Connect live drafts in VS Code</button>
+                {% if can_live_pair %}
+                  <button class="share-item" type="button" data-vscode-live-pair data-pair-url="{{ url_for('create_vscode_live_pairing', github_login=github_login, category=category, project_id=project_id) }}">Clone &amp; connect live in VS Code</button>
+                {% else %}
+                  <a class="share-item" href="vscode://vscode.git/clone?url={{ ('https://github.com/' ~ github_login ~ '/' ~ repo_name ~ '.git')|urlencode }}">Clone in VS Code (GitHub only)</a>
                 {% endif %}
+                <a class="share-item" href="https://vscode.dev/github/{{ github_login }}/{{ repo_name }}" target="_blank" rel="noreferrer">Open in VS Code Web (GitHub only)</a>
               </div>
             </details>
           </div>

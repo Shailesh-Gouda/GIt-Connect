@@ -2,7 +2,7 @@
   "name": "gitconnect-live",
   "displayName": "Git-Connect Live Drafts",
   "description": "Sync authorized project files with Git-Connect live drafts without Git commits.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "gitconnect",
   "engines": { "vscode": "^1.90.0" },
   "main": "./extension.js",
@@ -14,7 +14,7 @@
       "properties": {
         "gitconnectLive.serviceUrl": {
           "type": "string",
-          "default": "https://port-polio.onrender.com",
+          "default": "https://git-connect.onrender.com",
           "description": "The trusted Git-Connect site used for live project sync. Change this if your site uses a custom domain."
         }
       }

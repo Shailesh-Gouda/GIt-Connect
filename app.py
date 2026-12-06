@@ -2436,6 +2436,7 @@ def view_project_code(github_login: str, category: str, project_id: int):
         visibility=visibility,
         pages_url=pages_url,
         can_manage=(viewer_login == github_login),
+        can_live_pair=can_access_project,
         is_collaborator=is_project_collaborator and not is_project_owner,
         allowed_files=allowed_files,
     )

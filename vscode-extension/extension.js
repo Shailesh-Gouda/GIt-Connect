@@ -4,6 +4,7 @@ const path = require("path");
 
 const STATE_KEY = "gitconnect.liveProject";
 let activeSync = null;
+const syncStarts = new Map();
 
 function tokenKey(projectId) {
   return `gitconnect.liveToken.${projectId}`;
@@ -76,28 +77,38 @@ async function redeemPair(context, base, pairCode) {
   };
   if (!config.codePath || !config.repoUrl) throw new Error("This project is missing its repository folder information.");
 
+  const shouldClone = !matchingWorkspace(config);
+  if (shouldClone) config.seedBaselineOnFirstSync = true;
   await context.globalState.update(STATE_KEY, config);
   await context.secrets.store(tokenKey(config.projectId), data.access_token);
-  vscode.window.showInformationMessage("Git-Connect live access is paired. Clone the project to start syncing in VS Code.");
+  vscode.window.showInformationMessage("Git-Connect live access is paired. Open the cloned project in VS Code to start syncing.");
 
-  if (!matchingWorkspace(config)) {
-    const choice = await vscode.window.showInformationMessage("Clone this project into VS Code now?", "Clone project");
-    if (choice) {
-      try {
-        await vscode.commands.executeCommand("git.clone", config.repoUrl);
-      } catch (error) {
-        vscode.window.showErrorMessage(`Could not start the Git clone: ${error.message || error}`);
-      }
+  if (shouldClone) {
+    try {
+      await vscode.commands.executeCommand("git.clone", config.repoUrl);
+    } catch (error) {
+      vscode.window.showErrorMessage(`Could not start the Git clone: ${error.message || error}`);
     }
-  } else {
-    await startSync(context, config);
   }
+  return config;
 }
 
 async function startSync(context, config) {
   const folder = matchingWorkspace(config);
   if (!folder) return;
+  const syncKey = `${config.projectId}:${folder.uri.fsPath}`;
   if (activeSync?.projectId === config.projectId && activeSync.root === folder.uri.fsPath) return;
+  if (syncStarts.has(syncKey)) return syncStarts.get(syncKey);
+  const starting = initializeSync(context, config, folder);
+  syncStarts.set(syncKey, starting);
+  try {
+    await starting;
+  } finally {
+    if (syncStarts.get(syncKey) === starting) syncStarts.delete(syncKey);
+  }
+}
+
+async function initializeSync(context, config, folder) {
   if (activeSync) activeSync.dispose();
 
   const token = await context.secrets.get(tokenKey(config.projectId));
@@ -221,13 +232,21 @@ async function startSync(context, config) {
     if (!file || updating.has(file)) return;
     const previous = saveTimers.get(file);
     if (previous) clearTimeout(previous);
-    saveTimers.set(file, setTimeout(() => pushFile(file, document.getText()), 450));
+    saveTimers.set(file, setTimeout(() => {
+      saveTimers.delete(file);
+      pushFile(file, document.getText());
+    }, 450));
   };
 
+  let refreshing = false;
+  let initializing = true;
   const refresh = async () => {
+    if (refreshing || initializing) return;
+    refreshing = true;
     try {
       const data = await apiFetch(config, token, liveUrl("/snapshot"));
       for (const draft of data.drafts || []) {
+        if (saving.has(draft.file_path) || saveTimers.has(draft.file_path)) continue;
         const currentRevision = revisions.get(draft.file_path) || 0;
         if (Number(draft.revision) > currentRevision) await installRemote(draft);
       }
@@ -235,6 +254,8 @@ async function startSync(context, config) {
     } catch (error) {
       status.text = "$(warning) Git-Connect Offline";
       status.tooltip = error.message || "Live sync disconnected";
+    } finally {
+      refreshing = false;
     }
   };
 
@@ -268,6 +289,36 @@ async function startSync(context, config) {
     },
   };
   const interval = setInterval(refresh, 1400);
+  if (config.seedBaselineOnFirstSync) {
+    try {
+      const localFiles = await vscode.workspace.findFiles(
+        new vscode.RelativePattern(folder, `${prefix}/**/*`),
+        "**/{.git,node_modules}/**",
+        2000
+      );
+      for (const uri of localFiles) {
+        const file = relativePath(uri);
+        if (!file || saving.has(file) || saveTimers.has(file)) continue;
+        const bytes = await vscode.workspace.fs.readFile(uri);
+        revisions.set(file, 0);
+        syncedContents.set(file, Buffer.from(bytes).toString("utf8"));
+      }
+      const savedConfig = { ...config };
+      delete savedConfig.seedBaselineOnFirstSync;
+      await context.globalState.update(STATE_KEY, savedConfig);
+      delete config.seedBaselineOnFirstSync;
+    } catch (error) {
+      status.tooltip = `Could not seed the cloned repository baseline: ${error.message || error}`;
+      const savedConfig = { ...config };
+      delete savedConfig.seedBaselineOnFirstSync;
+      await context.globalState.update(STATE_KEY, savedConfig);
+      delete config.seedBaselineOnFirstSync;
+    }
+  }
+  for (const document of vscode.workspace.textDocuments) {
+    if (document.isDirty && relativePath(document.uri)) queueDocument(document);
+  }
+  initializing = false;
   await refresh();
 }
 
