@@ -3090,7 +3090,7 @@ def create_vscode_live_pairing(github_login: str, category: str, project_id: int
             "INSERT INTO project_live_pairings (code_hash, project_id, github_login, expires_at) VALUES (?, ?, ?, ?)",
             (code_hash, project_id, login, expires_at),
         )
-    vscode_url = "vscode://gitconnect.gitconnect-live/connect?" + urlencode(
+    vscode_url = "vscode://GitConnectLive.gitconnect-live/connect?" + urlencode(
         {"base": request.url_root.rstrip("/"), "pair": pair_code}
     )
     return jsonify({"vscode_url": vscode_url})
