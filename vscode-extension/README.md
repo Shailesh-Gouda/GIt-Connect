@@ -1,6 +1,6 @@
-# Git-Connect Live Drafts for VS Code
+# Git-Connect Live Collaboration for VS Code
 
-This small VS Code extension syncs saved project files with Git-Connect's live drafts. It does not create Git commits. GitHub remains unchanged until someone commits from Git-Connect or pushes from VS Code.
+The extension pairs an authorized GitHub clone with Git-Connect, then syncs text edits, new files, and deletions with collaborators. It does not create Git commits. Use Git's Source Control view to review, commit, and push changes to GitHub when you are ready.
 
 ## Install for development
 
@@ -15,12 +15,17 @@ The extension redeems a short-lived, one-use pairing code, stores the project to
 
 Use **Clone & connect live in VS Code** in the Git-Connect code page's Share menu. This pairs the project and starts the Git clone; after you open the cloned repository, edits sync both ways as you work. A plain GitHub clone does not pair live drafts. Git-Connect live drafts do not create Git commits; commit or push separately when you want to update GitHub. If both sides edit the same file before syncing, VS Code asks which version to keep instead of silently replacing it.
 
-The extension syncs edits and newly created files in the project's code folder. It does not sync file deletions yet. Portfolio management, collaboration approvals, deployment controls, and the Git-Connect web preview remain in the website.
+The extension syncs edits, new files, and deletions inside the project's code folder. A remote deletion asks before removing a local file; if both copies changed, you choose which copy to keep. Deletions and edits are shared as live drafts first. GitHub is changed only when someone commits and pushes using Git, or commits from the Git-Connect website.
 
 ## Extension commands
 
 - **Git-Connect: Show Live Sync Status** reports the paired project and matching local clone.
+- **Git-Connect: Open Pairing Page** opens the current project so you can create a fresh pairing after access expires.
+- **Git-Connect: Sync Now** checks for collaborator updates immediately.
+- **Git-Connect: Show Sync Output** opens connection diagnostics without exposing file contents.
 - **Git-Connect: Reconnect Current Project** restarts live sync if the connection stopped.
-- **Git-Connect: Disconnect Current Project** removes the local pairing token and stops live sync. It leaves local files and GitHub unchanged.
+- **Git-Connect: Disconnect Current Project** revokes the server token when reachable, clears the local token, and stops sync. It leaves local files and GitHub unchanged.
 
-Live sync access is checked against the current accepted collaboration. Owners can manage collaborators and Git-Connect editable file paths from the website's **Collaborations** page. GitHub repository permissions are managed separately by GitHub and can be broader than Git-Connect's live editing limits.
+Customize **Git-Connect: Sync Interval Ms** and **Git-Connect: Exclude Patterns** in VS Code Settings. The defaults check every 1.4 seconds and skip the Git metadata and dependency folders.
+
+Live sync access is checked against the current accepted collaboration, allowed file list, and create/delete controls. Owners manage these from **Projects → Collaboration** or the **Collaborations** page. GitHub repository permissions are managed separately by GitHub and can be broader than Git-Connect's live editing limits. The collaborator must accept GitHub's repository invitation before the clone can read or push a private repository.

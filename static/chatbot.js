@@ -41,6 +41,54 @@
   close.setAttribute("aria-label", "Close");
   head.append(title, close);
 
+  const providerBar = $("div", "gcc-provider-bar");
+  const providerButtons = {};
+  [["openai", "ChatGPT"], ["anthropic", "Claude"]].forEach(([id, label]) => {
+    const button = $("button", "gcc-provider", label);
+    button.type = "button";
+    button.dataset.provider = id;
+    button.setAttribute("aria-pressed", "false");
+    button.onclick = () => selectProvider(id);
+    providerButtons[id] = button;
+    providerBar.appendChild(button);
+  });
+  const settingsToggle = $("button", "gcc-settings-toggle", "AI settings");
+  settingsToggle.type = "button";
+  providerBar.appendChild(settingsToggle);
+
+  const settings = $("section", "gcc-settings");
+  settings.hidden = true;
+  const settingsTitle = $("strong", "", "Provider settings");
+  const settingsHelp = $("p", "gcc-settings-help", "Choose a provider and model. An API key is optional when Git-Connect has configured that provider.");
+  const modelLabel = $("label", "", "Model name");
+  const modelInput = $("input", "gcc-setting-input");
+  modelInput.type = "text";
+  modelInput.autocomplete = "off";
+  modelInput.maxLength = 120;
+  modelLabel.appendChild(modelInput);
+  const keyLabel = $("label", "", "Your API key (optional)");
+  const keyInput = $("input", "gcc-setting-input");
+  keyInput.type = "password";
+  keyInput.autocomplete = "new-password";
+  keyInput.placeholder = "Only needed if the site has not configured this provider";
+  keyLabel.appendChild(keyInput);
+  const keyNotice = $("p", "gcc-settings-help", "Your key stays in this tab's memory and is sent through Git-Connect to the selected AI provider. API use may be billed separately from a ChatGPT or Claude subscription. Don't enter a key on a shared device.");
+  const settingsSave = $("button", "gcc-send gcc-settings-save", "Use settings for this tab");
+  settingsSave.type = "button";
+  const brandLabel = $("label", "", "Assistant name");
+  const brandInput = $("input", "gcc-setting-input");
+  brandInput.type = "text";
+  brandInput.maxLength = 32;
+  brandInput.placeholder = "Git-Connect AI";
+  brandLabel.appendChild(brandInput);
+  const colorLabel = $("label", "", "Accent color");
+  const colorInput = $("input", "gcc-color-input");
+  colorInput.type = "color";
+  colorLabel.appendChild(colorInput);
+  const appearanceSave = $("button", "gcc-provider", "Save appearance");
+  appearanceSave.type = "button";
+  settings.append(settingsTitle, settingsHelp, modelLabel, keyLabel, keyNotice, settingsSave, brandLabel, colorLabel, appearanceSave);
+
   const list = $("div", "gcc-list");
   list.setAttribute("aria-live", "polite");
   const form = $("form", "gcc-form");
@@ -53,14 +101,64 @@
   send.type = "submit";
   form.append(input, send);
   const hint = $("div", "gcc-hint", "Teach me with: teach: question => answer (GitHub login required)");
-  panel.append(head, list, form, hint);
+  panel.append(head, providerBar, settings, list, form, hint);
   root.append(panel, fab);
   document.body.appendChild(root);
+  const titleName = title.querySelector("strong");
+  try {
+    const savedName = localStorage.getItem(`gc_chat_name:${owner}`);
+    const savedColor = localStorage.getItem(`gc_chat_color:${owner}`);
+    if (savedName) { titleName.textContent = savedName; fab.textContent = savedName.slice(0, 2).toUpperCase(); brandInput.value = savedName; }
+    colorInput.value = /^#[0-9a-f]{6}$/i.test(savedColor || "") ? savedColor : "#2563eb";
+    root.style.setProperty("--gcc-accent", colorInput.value);
+  } catch { colorInput.value = "#2563eb"; }
+  appearanceSave.onclick = () => {
+    const name = brandInput.value.trim().slice(0, 32) || "Git-Connect AI";
+    const color = colorInput.value;
+    titleName.textContent = name;
+    fab.textContent = name === "Git-Connect AI" ? "AI" : name.slice(0, 2).toUpperCase();
+    root.style.setProperty("--gcc-accent", color);
+    try { localStorage.setItem(`gc_chat_name:${owner}`, name); localStorage.setItem(`gc_chat_color:${owner}`, color); } catch {}
+    appearanceSave.textContent = "Appearance saved";
+    setTimeout(() => { appearanceSave.textContent = "Save appearance"; }, 1500);
+  };
 
   let history = [];
   try { history = JSON.parse(sessionStorage.getItem(KEY) || "[]"); } catch { history = []; }
   const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(history.slice(-40))); } catch {} };
   const scrollDown = () => { list.scrollTop = list.scrollHeight; };
+  const providerInfo = { openai: { configured: false, model: "gpt-4o-mini" }, anthropic: { configured: false, model: "claude-sonnet-4-20250514" } };
+  const providerSettings = { openai: { apiKey: "", model: "" }, anthropic: { apiKey: "", model: "" } };
+  let selectedProvider = "openai";
+  try {
+    const savedProvider = sessionStorage.getItem(`gc_chat_provider:${owner}`);
+    if (savedProvider === "openai" || savedProvider === "anthropic") selectedProvider = savedProvider;
+  } catch {}
+  const selectProvider = (provider) => {
+    selectedProvider = provider;
+    providerButtons.openai.setAttribute("aria-pressed", String(provider === "openai"));
+    providerButtons.anthropic.setAttribute("aria-pressed", String(provider === "anthropic"));
+    const config = providerSettings[provider];
+    modelInput.value = config.model || providerInfo[provider].model || "";
+    keyInput.value = "";
+    settingsHelp.textContent = providerInfo[provider].configured
+      ? `${provider === "openai" ? "ChatGPT API" : "Claude API"} is ready through the site. You can use your own API key instead.`
+      : `The site has not configured ${provider === "openai" ? "ChatGPT API" : "Claude API"}. Add your provider API key below to use it.`;
+    hint.textContent = `${provider === "openai" ? "ChatGPT API" : "Claude API"} selected. Provider API use can have separate charges.`;
+    try { sessionStorage.setItem(`gc_chat_provider:${owner}`, provider); } catch {}
+  };
+  settingsToggle.onclick = () => { settings.hidden = !settings.hidden; if (!settings.hidden) modelInput.focus(); };
+  settingsSave.onclick = () => {
+    providerSettings[selectedProvider] = { apiKey: keyInput.value.trim(), model: modelInput.value.trim() };
+    keyInput.value = "";
+    settingsHelp.textContent = "Settings are active for this tab. Your API key is held in memory only.";
+  };
+  fetch("/api/chat/providers", { credentials: "same-origin" }).then((r) => r.json()).then((data) => {
+    if (data.openai) providerInfo.openai = data.openai;
+    if (data.anthropic) providerInfo.anthropic = data.anthropic;
+    selectProvider(selectedProvider);
+  }).catch(() => selectProvider(selectedProvider));
+  selectProvider(selectedProvider);
 
   // ---- small line diff (counts only) so the user sees how big a change is ------------------------
   const diffCounts = (a, b) => {
@@ -272,7 +370,7 @@
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text, history: context, context: file }),
+        body: JSON.stringify({ message: text, history: context, context: file, provider: selectedProvider, api_key: providerSettings[selectedProvider].apiKey, model: providerSettings[selectedProvider].model }),
       });
       let answer;
       if ((res.headers.get("content-type") || "").includes("text/event-stream")) {

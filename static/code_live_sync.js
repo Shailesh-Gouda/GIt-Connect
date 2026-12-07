@@ -21,10 +21,25 @@
     pendingRemote = payload;
     conflict = true;
     useLatest.hidden = false;
-    status.textContent = "A collaborator has a newer version. Load it before continuing to avoid overwriting their changes.";
+    status.textContent = payload.deleted
+      ? "A collaborator deleted this file from the shared workspace. Choose whether to load that deletion."
+      : "A collaborator has a newer version. Load it before continuing to avoid overwriting their changes.";
+    useLatest.textContent = payload.deleted ? "Load shared deletion" : "Load latest shared version";
   };
 
   const loadLatest = (payload) => {
+    if (payload?.deleted) {
+      revision = Number(payload.revision || revision);
+      pendingRemote = null;
+      conflict = false;
+      useLatest.hidden = true;
+      if (window.confirm("Remove this file from the shared Git-Connect workspace and open another project file? This does not delete the GitHub copy.")) {
+        window.location.href = window.location.pathname;
+      } else {
+        status.textContent = "The shared deletion was not loaded; your editor copy stays open.";
+      }
+      return;
+    }
     if (!payload || typeof payload.content !== "string") return;
     textarea.value = payload.content;
     lastContent = payload.content;
@@ -32,6 +47,7 @@
     pendingRemote = null;
     conflict = false;
     useLatest.hidden = true;
+    useLatest.textContent = "Load latest shared version";
     status.textContent = `Latest shared version loaded${payload.updated_by ? ` from ${payload.updated_by}` : ""}.`;
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
     window.dispatchEvent(new Event("project-live-update"));

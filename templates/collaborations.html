@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='1.css') }}" />
   <link rel="stylesheet" href="{{ url_for('static', filename='4.css') }}" />
   <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='collaboration.js') }}" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -21,7 +22,7 @@
       <p class="muted">Open projects you have joined, review requests, and manage collaborators on your projects.</p>
       <h2>Projects I joined</h2>
       {% set joined = collaborations|selectattr('is_owner', 'equalto', false)|selectattr('status', 'equalto', 'accepted')|list %}
-      {% for item in joined %}<article class="item"><h3>{{ item.project_name }}</h3><p>Owner: {{ item.owner_login }} · {{ item.category }} · {{ item.permission }} access</p><p>Git-Connect editable files: {% if item.allowed_files %}{{ item.allowed_files|join(', ') }}{% else %}All project files{% endif %}</p><p><a class="course-btn" href="{{ item.project_url }}">Open project and edit</a></p><p class="muted">GitHub may require you to accept its separate repository invitation before Git operations work.</p></article>{% else %}<p class="muted">No accepted projects yet.</p>{% endfor %}
+      {% for item in joined %}<article class="item"><h3>{{ item.project_name }}</h3><p>Owner: {{ item.owner_login }} · {{ item.category }} · {{ item.permission }} access</p><p>Git-Connect files: {% if item.all_files %}All project files{% else %}{{ item.allowed_files|join(', ') }}{% endif %}</p><p>Can add files: {{ 'Yes' if item.can_create else 'No' }} · Can delete files: {{ 'Yes' if item.can_delete else 'No' }}</p><p><a class="course-btn" href="{{ item.project_url }}">Open project files</a></p><form method="POST" action="{{ url_for('leave_collaboration', collaboration_id=item.id) }}" onsubmit="return confirm('Leave this collaboration?')"><button class="course-btn course-btn--danger" type="submit">Leave collaboration</button></form></article>{% else %}<p class="muted">No accepted projects yet.</p>{% endfor %}
 
       <h2>Requests and project access</h2>
       {% for item in collaborations %}{% if item.status != 'accepted' or item.is_owner %}
@@ -41,8 +42,13 @@
           <details class="course-more"><summary class="course-more-summary">Manage {{ item.collaborator_login }} access</summary>
             <form class="form" method="POST" action="{{ url_for('manage_collaboration', collaboration_id=item.id) }}">
               <input type="hidden" name="action" value="access" />
-              <label for="files-{{ item.id }}">Editable file paths, one per line. Leave empty for all project files.</label>
-              <textarea id="files-{{ item.id }}" name="allowed_files" rows="5" maxlength="12000" placeholder="projects/my-project/index.html&#10;projects/my-project/style.css">{{ item.allowed_files|join('\n') }}</textarea>
+              <label class="invite-file"><input type="checkbox" name="all_files" value="1" {% if item.all_files %}checked{% endif %} /> <span>Allow all current and future project files</span></label>
+              <fieldset class="invite-file-list"><legend>Files they can open and edit</legend>
+                {% for file in item.project_files %}<label class="invite-file"><input type="checkbox" name="allowed_files" value="{{ file }}" {% if file in item.allowed_files %}checked{% endif %} /><span>{{ file }}</span></label>
+                {% else %}<p class="hint">{% if item.project_files_error %}Could not load files from GitHub. Refresh and try again.{% else %}No project files found.{% endif %}</p>{% endfor %}
+              </fieldset>
+              <label class="invite-file"><input type="checkbox" name="can_create" value="1" {% if item.can_create %}checked{% endif %} /> <span>Allow creating files</span></label>
+              <label class="invite-file"><input type="checkbox" name="can_delete" value="1" {% if item.can_delete %}checked{% endif %} /> <span>Allow deleting and renaming files</span></label>
               <button class="course-btn" type="submit">Save file access</button>
             </form>
             <form method="POST" action="{{ url_for('manage_collaboration', collaboration_id=item.id) }}" onsubmit="return confirm('Remove this developer and revoke their repository access?')">
@@ -52,6 +58,8 @@
             <p class="muted">File limits apply to Git-Connect live editing. GitHub repository invitations grant repository-level access.</p>
           </details>
         {% endif %}
+        {% if item.is_owner and item.status in ['revoked', 'declined', 'left', 'withdrawn'] %}<form method="POST" action="{{ url_for('reaccess_collaboration', collaboration_id=item.id) }}"><button class="course-btn" type="submit">Restore access and send a new invite</button></form>{% endif %}
+        {% if not item.is_owner and item.initiated_by == 'collaborator' and item.collaborator_login == login and item.status == 'pending' %}<form method="POST" action="{{ url_for('cancel_collaboration', collaboration_id=item.id) }}"><button class="course-btn course-btn--danger" type="submit">Cancel request</button></form>{% endif %}
       </article>
       {% endif %}{% else %}<p class="muted">No collaboration requests yet.</p>{% endfor %}
       <p><a class="course-btn" href="{{ url_for('portfolio_projects', github_login=login) }}">Browse projects</a></p>

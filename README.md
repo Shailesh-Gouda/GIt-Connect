@@ -1,4 +1,6 @@
-# PortPolio (Flask)
+# Git-Connect (Flask)
+
+See [FEATURES.md](FEATURES.md) for the developer guide to projects, collaboration access, GitHub commits, VS Code live sync, and AI providers.
 
 ## Run locally
 
@@ -29,6 +31,9 @@ gunicorn wsgi:app --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120
 - `GITHUB_REDIRECT_URI` must be your Render URL + `/callback` (example: `https://YOUR-SERVICE.onrender.com/callback`)
 - Optional: `PUBLIC_BASE_URL` set to your canonical site URL (example: `https://YOUR-SERVICE.onrender.com` or your custom domain) to avoid OAuth state failures caused by mixing domains (`onrender.com` vs custom domain, `www` vs non-`www`, `http` vs `https`).
 - Optional: `OPENAI_API_KEY` enables the AI chat assistant. You can set `OPENAI_CHAT_MODEL` (defaults to `gpt-4o-mini`) or `OPENAI_BASE_URL` for an OpenAI-compatible endpoint.
+- Optional: `ANTHROPIC_API_KEY` enables Claude in the AI chat. You can set `ANTHROPIC_CHAT_MODEL` to choose its model.
+
+Signed-in users can also add their own ChatGPT API or Claude API key in AI settings. Keys are held in that browser tab's memory and sent through this server for provider requests; they are not stored in the application database. Provider API billing is separate from a ChatGPT or Claude subscription.
 
 ### Note about SQLite
 

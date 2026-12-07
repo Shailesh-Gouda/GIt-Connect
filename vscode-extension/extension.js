@@ -4,6 +4,7 @@ const path = require("path");
 
 const STATE_KEY = "gitconnect.liveProject";
 let activeSync = null;
+let outputChannel = null;
 const syncStarts = new Map();
 
 function tokenKey(projectId) {
@@ -131,6 +132,23 @@ async function initializeSync(context, config, folder) {
   const blocked = new Set();
   const updating = new Set();
   const disposables = [];
+  const extensionSettings = vscode.workspace.getConfiguration("gitconnectLive");
+  const configuredExcludes = extensionSettings.get("excludePatterns", ["**/.git/**", "**/node_modules/**"]);
+  const excludedMatchers = (Array.isArray(configuredExcludes) ? configuredExcludes : []).filter((item) => typeof item === "string").map((pattern) => {
+    const value = pattern.replace(/\\/g, "/");
+    let source = "";
+    for (let i = 0; i < value.length;) {
+      const char = value[i];
+      if (char === "*" && value[i + 1] === "*") {
+        if (value[i + 2] === "/") { source += "(?:.*/)?"; i += 3; }
+        else { source += ".*"; i += 2; }
+      } else if (char === "*") { source += "[^/]*"; i += 1; }
+      else if (char === "?") { source += "[^/]"; i += 1; }
+      else { source += "\\.^$+()|{}[]".includes(char) ? "\\" + char : char; i += 1; }
+    }
+    return new RegExp("^" + source + "$", "i");
+  });
+  const isExcluded = (file) => excludedMatchers.some((matcher) => matcher.test(file));
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 20);
   status.text = "$(sync~spin) Git-Connect Live";
   status.tooltip = "Syncing project drafts without Git commits";
@@ -144,7 +162,8 @@ async function initializeSync(context, config, folder) {
     const rel = path.relative(codeRoot, abs).replace(/\\/g, "/");
     if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
     if (rel.split("/").some((part) => part === "." || part === "..")) return null;
-    return `${prefix}/${rel}`;
+    const file = `${prefix}/${rel}`;
+    return isExcluded(file) ? null : file;
   };
 
   const installRemote = async (draft, force = false) => {
@@ -216,6 +235,7 @@ async function initializeSync(context, config, folder) {
       saved = true;
     } catch (error) {
       status.text = "$(warning) Git-Connect Sync Conflict";
+      outputChannel?.appendLine(`Could not sync ${file}: ${error.message || error}`);
       vscode.window.showWarningMessage(`${file}: ${error.message || error}. Your local file was kept.`);
     } finally {
       saving.delete(file);
@@ -223,6 +243,64 @@ async function initializeSync(context, config, folder) {
         const doc = vscode.workspace.textDocuments.find((item) => relativePath(item.uri) === file);
         if (doc && doc.getText() !== syncedContents.get(file)) queueDocument(doc);
       }
+    }
+  };
+
+  const pushDelete = async (file) => {
+    if (updating.has(file) || saving.has(file) || blocked.has(file)) return;
+    const timer = saveTimers.get(file);
+    if (timer) clearTimeout(timer);
+    saveTimers.delete(file);
+    saving.add(file);
+    try {
+      const data = await apiFetch(config, token, liveUrl("/delete"), {
+        method: "POST",
+        body: JSON.stringify({ file_path: file, revision: revisions.get(file) || 0 }),
+      });
+      revisions.set(file, Number(data.revision));
+      syncedContents.delete(file);
+      status.text = "$(sync) Git-Connect Live";
+    } catch (error) {
+      status.text = "$(warning) Git-Connect Sync Conflict";
+      outputChannel?.appendLine(`Could not sync deletion of ${file}: ${error.message || error}`);
+      vscode.window.showWarningMessage(`${file}: ${error.message || error}. The shared file was kept.`);
+    } finally {
+      saving.delete(file);
+    }
+  };
+
+  const installRemoteDelete = async (draft) => {
+    const target = localPath(draft.file_path);
+    if (!target) return;
+    let current = null;
+    try { current = (await vscode.workspace.fs.readFile(vscode.Uri.file(target))).toString(); }
+    catch { current = null; }
+    const known = syncedContents.get(draft.file_path);
+    revisions.set(draft.file_path, Number(draft.revision));
+    if (current === null) { syncedContents.delete(draft.file_path); return; }
+    if (known !== undefined && current !== known) {
+      blocked.add(draft.file_path);
+      const choice = await vscode.window.showWarningMessage(
+        `A collaborator deleted ${draft.file_path}, but your local copy has edits. Choose which version to keep.`,
+        "Delete my copy",
+        "Keep my copy"
+      );
+      blocked.delete(draft.file_path);
+      if (choice === "Keep my copy") await pushFile(draft.file_path, current);
+      else if (choice === "Delete my copy") {
+        updating.add(draft.file_path);
+        try { await vscode.workspace.fs.delete(vscode.Uri.file(target)); } finally { updating.delete(draft.file_path); }
+        syncedContents.delete(draft.file_path);
+      }
+      return;
+    }
+    const choice = await vscode.window.showWarningMessage(`A collaborator deleted ${draft.file_path}. Remove your local copy too?`, "Delete local file", "Keep local file");
+    if (choice === "Delete local file") {
+      updating.add(draft.file_path);
+      try { await vscode.workspace.fs.delete(vscode.Uri.file(target)); } finally { updating.delete(draft.file_path); }
+      syncedContents.delete(draft.file_path);
+    } else if (choice === "Keep local file") {
+      await pushFile(draft.file_path, current);
     }
   };
 
@@ -248,12 +326,16 @@ async function initializeSync(context, config, folder) {
       for (const draft of data.drafts || []) {
         if (saving.has(draft.file_path) || saveTimers.has(draft.file_path)) continue;
         const currentRevision = revisions.get(draft.file_path) || 0;
-        if (Number(draft.revision) > currentRevision) await installRemote(draft);
+        if (Number(draft.revision) > currentRevision) {
+          if (draft.deleted) await installRemoteDelete(draft);
+          else await installRemote(draft);
+        }
       }
       status.text = "$(sync) Git-Connect Live";
     } catch (error) {
       status.text = "$(warning) Git-Connect Offline";
       status.tooltip = error.message || "Live sync disconnected";
+      outputChannel?.appendLine(`Live sync check failed: ${error.message || error}`);
     } finally {
       refreshing = false;
     }
@@ -275,6 +357,10 @@ async function initializeSync(context, config, folder) {
     if (!file || updating.has(file)) return;
     vscode.workspace.fs.readFile(uri).then((bytes) => pushFile(file, Buffer.from(bytes).toString("utf8"))).catch(() => {});
   }, null, disposables);
+  watcher.onDidDelete((uri) => {
+    const file = relativePath(uri);
+    if (file && !updating.has(file)) pushDelete(file);
+  }, null, disposables);
   disposables.push(watcher);
   disposables.push(vscode.workspace.onDidChangeTextDocument((event) => queueDocument(event.document)));
   disposables.push(vscode.workspace.onDidSaveTextDocument(queueDocument));
@@ -282,13 +368,15 @@ async function initializeSync(context, config, folder) {
   activeSync = {
     projectId: config.projectId,
     root,
+    refreshNow: refresh,
     dispose() {
       clearInterval(interval);
       for (const timer of saveTimers.values()) clearTimeout(timer);
       for (const disposable of disposables) disposable.dispose();
     },
   };
-  const interval = setInterval(refresh, 1400);
+  const syncIntervalMs = Math.min(30000, Math.max(1000, Number(extensionSettings.get("syncIntervalMs", 1400)) || 1400));
+  const interval = setInterval(refresh, syncIntervalMs);
   if (config.seedBaselineOnFirstSync) {
     try {
       const localFiles = await vscode.workspace.findFiles(
@@ -323,8 +411,8 @@ async function initializeSync(context, config, folder) {
 }
 
 function activate(context) {
-  const output = vscode.window.createOutputChannel("Git-Connect Live");
-  context.subscriptions.push(output);
+  outputChannel = vscode.window.createOutputChannel("Git-Connect Live");
+  context.subscriptions.push(outputChannel);
   const statusCommand = vscode.commands.registerCommand("gitconnectLive.status", async () => {
     const config = context.globalState.get(STATE_KEY);
     if (config) {
@@ -337,6 +425,24 @@ function activate(context) {
     else vscode.window.showInformationMessage("Open an authorized Git-Connect project and choose Share → Connect live drafts in VS Code.");
   });
   context.subscriptions.push(statusCommand);
+
+  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.pair", async () => {
+    const config = context.globalState.get(STATE_KEY);
+    if (!config) return vscode.window.showInformationMessage("Open an authorized project on Git-Connect, then choose Share → Clone & connect live in VS Code.");
+    const url = `${config.base}/portfolio/${encodeURIComponent(config.owner)}/projects/${encodeURIComponent(config.category)}/${config.projectId}/code`;
+    await vscode.env.openExternal(vscode.Uri.parse(url));
+    vscode.window.showInformationMessage("On the Git-Connect page, open Share and choose Clone & connect live in VS Code to create a fresh access token.");
+  }));
+
+  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.syncNow", async () => {
+    if (!activeSync) {
+      const config = context.globalState.get(STATE_KEY);
+      if (config) await startSync(context, config);
+    }
+    if (activeSync?.refreshNow) await activeSync.refreshNow();
+    else vscode.window.showInformationMessage("Open the matching project clone and connect it from Git-Connect first.");
+  }));
+  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.output", () => outputChannel.show(true)));
 
   context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.reconnect", async () => {
     const config = context.globalState.get(STATE_KEY);
@@ -351,6 +457,11 @@ function activate(context) {
     if (!config) return vscode.window.showInformationMessage("No Git-Connect project is connected.");
     const choice = await vscode.window.showWarningMessage("Disconnect live sync for this project? Your local files and GitHub repository will stay as they are.", "Disconnect");
     if (choice !== "Disconnect") return;
+    const token = await context.secrets.get(tokenKey(config.projectId));
+    if (token) {
+      try { await apiFetch(config, token, endpoint(config.base, config.owner, config.category, config.projectId, "/revoke"), { method: "POST" }); }
+      catch { /* Local credentials are still cleared when the service is offline. */ }
+    }
     if (activeSync) { activeSync.dispose(); activeSync = null; }
     await context.secrets.delete(tokenKey(config.projectId));
     await context.globalState.update(STATE_KEY, undefined);

@@ -1,8 +1,9 @@
 {
   "name": "gitconnect-live",
-  "displayName": "Git-Connect Live Drafts",
-  "description": "Sync authorized project files with Git-Connect live drafts without Git commits.",
-  "version": "0.2.0",
+  "displayName": "Git-Connect Live Collaboration",
+  "description": "Collaborate on project files with access-aware live editing, file creation, and deletion sync.",
+  "version": "0.3.0",
+  "icon": "images/gitconnect.png",
   "publisher": "gitconnect",
   "engines": { "vscode": "^1.90.0" },
   "main": "./extension.js",
@@ -10,17 +11,33 @@
   "categories": ["Other"],
   "contributes": {
     "configuration": {
-      "title": "Git-Connect Live Drafts",
+      "title": "Git-Connect Live Collaboration",
       "properties": {
         "gitconnectLive.serviceUrl": {
           "type": "string",
           "default": "https://git-connect.onrender.com",
           "description": "The trusted Git-Connect site used for live project sync. Change this if your site uses a custom domain."
+        },
+        "gitconnectLive.syncIntervalMs": {
+          "type": "number",
+          "default": 1400,
+          "minimum": 1000,
+          "maximum": 30000,
+          "description": "How often VS Code checks for collaborator changes, in milliseconds."
+        },
+        "gitconnectLive.excludePatterns": {
+          "type": "array",
+          "default": ["**/.git/**", "**/node_modules/**"],
+          "items": { "type": "string" },
+          "description": "Project-relative file patterns to exclude from live sync."
         }
       }
     },
     "commands": [
       { "command": "gitconnectLive.status", "title": "Git-Connect: Show Live Sync Status" },
+      { "command": "gitconnectLive.pair", "title": "Git-Connect: Open Pairing Page" },
+      { "command": "gitconnectLive.syncNow", "title": "Git-Connect: Sync Now" },
+      { "command": "gitconnectLive.output", "title": "Git-Connect: Show Sync Output" },
       { "command": "gitconnectLive.reconnect", "title": "Git-Connect: Reconnect Current Project" },
       { "command": "gitconnectLive.disconnect", "title": "Git-Connect: Disconnect Current Project" }
     ]

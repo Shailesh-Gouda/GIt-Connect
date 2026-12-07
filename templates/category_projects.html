@@ -12,6 +12,7 @@
   <script src="{{ url_for('static', filename='multi_files.js') }}" defer></script>
   <script src="{{ url_for('static', filename='code_copy.js') }}" defer></script>
   <script src="{{ url_for('static', filename='share.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='collaboration.js') }}" defer></script>
   <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6122729196280360"
      crossorigin="anonymous"></script>
 </head>
@@ -152,6 +153,21 @@
               <h3 class="course-title">{{ project.name }}</h3>
               <p class="course-desc">{{ project.description or "" }}</p>
               <p class="course-meta muted">Visibility: <span class="mono">{{ project.visibility or 'public' }}</span></p>
+              {% if can_edit and project.collaboration_members %}
+                <details class="course-more">
+                  <summary class="course-more-summary">Collaborators · {{ project.collaboration_members|selectattr('status', 'equalto', 'accepted')|list|length }} active</summary>
+                  {% for member in project.collaboration_members %}
+                    <p class="course-meta">{{ member.collaborator_login }} · {{ member.status }}{% if member.status == 'accepted' %} · add files {{ 'yes' if member.can_create else 'no' }} · delete {{ 'yes' if member.can_delete else 'no' }}{% endif %}</p>
+                  {% endfor %}
+                  <a class="course-btn" href="{{ url_for('collaborations') }}">Manage access, remove or restore</a>
+                </details>
+              {% elif can_edit %}
+                <details class="course-more">
+                  <summary class="course-more-summary">Collaboration</summary>
+                  <p class="muted">No collaborators yet.</p>
+                  <a class="course-btn" href="{{ url_for('collaborations') }}">Open collaboration center</a>
+                </details>
+              {% endif %}
               {% if can_edit and project.code_repo_url %}
                 <details class="course-more">
                   <summary class="course-more-summary">Send collaboration invite</summary>
@@ -161,12 +177,15 @@
                       <input id="collaborator-{{ project.id }}" name="collaborator_login" autocomplete="off" placeholder="their-github-name" required />
                     </div>
                     <div class="field"><label for="invite-message-{{ project.id }}">Message (optional)</label><textarea id="invite-message-{{ project.id }}" name="message" rows="2" maxlength="500" placeholder="Add a short note"></textarea></div>
-                    <fieldset class="invite-file-list"><legend>Files they can edit</legend>
+                    <label class="invite-file"><input type="checkbox" name="all_files" value="1" checked /><span>Allow all current and future project files</span></label>
+                    <fieldset class="invite-file-list"><legend>Or choose files they can edit</legend>
                       {% for file in project.collaboration_files %}<label class="invite-file"><input type="checkbox" name="allowed_files" value="{{ file }}"><span>{{ file }}</span></label>
                       {% else %}<p class="hint">{% if project.collaboration_files_error %}Could not load project files. Refresh and try again.{% else %}No project files found.{% endif %}</p>{% endfor %}
                     </fieldset>
+                    <label class="invite-file"><input type="checkbox" name="can_create" value="1" /><span>Allow creating files</span></label>
+                    <label class="invite-file"><input type="checkbox" name="can_delete" value="1" /><span>Allow deleting and renaming files</span></label>
                     <button class="course-btn" type="submit">Send invite</button>
-                    <p class="hint">Git-Connect limits editing to selected files. GitHub’s invitation grants write access across the repository on GitHub.</p>
+                    <p class="hint">Git-Connect applies these limits in its editor. GitHub's repository invitation grants broader write access on GitHub.</p>
                   </form>
                 </details>
               {% elif can_request and project.code_repo_url and project.visibility != 'private' %}

@@ -90,6 +90,22 @@
 
     <div class="card">
       <h2>Projects</h2>
+      <p><a class="course-btn" href="{{ url_for('collaborations') }}">Open collaboration center</a></p>
+      {% if shared_projects %}
+        <section class="item collaboration-projects" aria-labelledby="shared-projects-title">
+          <h2 id="shared-projects-title">Projects shared with me</h2>
+          <p class="muted">Open the project files you have permission to access.</p>
+          {% for shared in shared_projects %}
+            <article class="item">
+              <h3>{{ shared.project_name }}</h3>
+              <p>Owner: {{ shared.owner_login }} · {{ shared.category }}</p>
+              <p>Files: {% if shared.all_files %}All project files{% else %}{{ shared.allowed_files|join(', ') }}{% endif %}</p>
+              <p>Can add files: {{ 'Yes' if shared.can_create else 'No' }} · Can delete: {{ 'Yes' if shared.can_delete else 'No' }}</p>
+              <a class="course-btn" href="{{ shared.project_url }}">Open shared project</a>
+            </article>
+          {% endfor %}
+        </section>
+      {% endif %}
 
       {% for project in projects %}
         <div class="item">

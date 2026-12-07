@@ -26,7 +26,7 @@
   class="page-code"
   data-code-path="{{ code_path }}"
   data-selected-file="{{ selected_file or '' }}"
-  data-can-create="{{ 'true' if can_manage else 'false' }}"
+  data-can-create="{{ 'true' if can_create else 'false' }}"
   data-preview-asset="{{ url_for('preview_project_asset', github_login=github_login, category=category, project_id=project_id) }}"
 >
 <header class="topbar">
@@ -123,6 +123,38 @@
         {% endif %}
         {% if pages_url %}
           <a class="course-btn code-live" href="{{ pages_url }}" target="_blank" rel="noreferrer">Open Live URL</a>
+        {% endif %}
+        {% if pending_live_deletions %}
+          <details class="code-manage">
+            <summary class="course-btn">Pending shared deletions · {{ pending_live_deletions|length }}</summary>
+            <div class="code-manage-panel">
+              <p class="hint">These files were removed from the live workspace. Commit each deletion to also remove it from GitHub.</p>
+              {% for deleted_path in pending_live_deletions %}
+                <form class="form" method="POST" action="{{ url_for('commit_live_file_deletion', github_login=github_login, category=category, project_id=project_id) }}" onsubmit="return confirm('Commit this file deletion to GitHub?')">
+                  <input type="hidden" name="file_path" value="{{ deleted_path }}" />
+                  <p class="mono">{{ deleted_path }}</p>
+                  <button class="course-btn course-btn--danger" type="submit">Commit deletion to GitHub</button>
+                </form>
+              {% endfor %}
+            </div>
+          </details>
+        {% endif %}
+        {% if not can_manage and (can_create or can_delete) %}
+          <details class="code-manage">
+            <summary class="course-btn">Manage shared files</summary>
+            <div class="code-manage-panel">
+              {% if can_create %}<form class="form" method="POST" action="{{ url_for('add_project_file', github_login=github_login, category=category, project_id=project_id) }}">
+                <div class="field"><label>New file path</label><input type="text" name="new_file" placeholder="e.g. pages/about.html" required /></div>
+                <div class="field"><label>Starting content (optional)</label><textarea name="new_content" rows="6" placeholder="Start coding..."></textarea></div>
+                <div class="field"><label>Commit message (optional)</label><input type="text" name="message" placeholder="Add new file" /></div>
+                <button class="course-btn" type="submit">Create file</button>
+              </form>{% endif %}
+              {% if can_delete and selected_file %}
+                <form class="form" method="POST" action="{{ url_for('rename_project_file', github_login=github_login, category=category, project_id=project_id) }}"><input type="hidden" name="old_path" value="{{ selected_file }}" /><div class="field"><label>Rename or move file</label><input type="text" name="new_path" placeholder="New file path" required /></div><button class="course-btn" type="submit">Rename file</button></form>
+                <form class="form" method="POST" action="{{ url_for('delete_project_file', github_login=github_login, category=category, project_id=project_id) }}" onsubmit="return confirm('Delete this project file from GitHub?')"><input type="hidden" name="file_path" value="{{ selected_file }}" /><button class="course-btn course-btn--danger" type="submit">Delete selected file</button></form>
+              {% endif %}
+            </div>
+          </details>
         {% endif %}
         {% if can_manage %}
           <form method="POST" action="{{ url_for('deploy_project', github_login=github_login, category=category, project_id=project_id) }}">
