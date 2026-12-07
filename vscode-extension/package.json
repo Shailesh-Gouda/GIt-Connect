@@ -2,7 +2,7 @@
   "name": "gitconnect-live",
   "displayName": "Git-Connect Live Collaboration",
   "description": "Collaborate on project files with access-aware live editing, file creation, and deletion sync.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "icon": "images/gitconnect.png",
   "publisher": "gitconnect",
   "engines": { "vscode": "^1.90.0" },
@@ -39,7 +39,17 @@
       { "command": "gitconnectLive.syncNow", "title": "Git-Connect: Sync Now" },
       { "command": "gitconnectLive.output", "title": "Git-Connect: Show Sync Output" },
       { "command": "gitconnectLive.reconnect", "title": "Git-Connect: Reconnect Current Project" },
-      { "command": "gitconnectLive.disconnect", "title": "Git-Connect: Disconnect Current Project" }
-    ]
+      { "command": "gitconnectLive.disconnect", "title": "Git-Connect: Disconnect Current Project" },
+      { "command": "gitconnectLive.toggleLive", "title": "Git-Connect: Toggle Live Sync" },
+      { "command": "gitconnectLive.commit", "title": "Git-Connect: Commit Workspace Changes" },
+      { "command": "gitconnectLive.connectChatGPT", "title": "Git-Connect: Connect ChatGPT" },
+      { "command": "gitconnectLive.connectClaude", "title": "Git-Connect: Connect Claude" }
+    ],
+    "viewsContainers": { "activitybar": [
+      { "id": "gitconnectLive", "title": "Git-Connect", "icon": "images/gitconnect.png" }
+    ] },
+    "views": { "gitconnectLive": [
+      { "id": "gitconnectLive.controls", "name": "Git-Connect Controls" }
+    ] }
   }
 }

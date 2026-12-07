@@ -1,11 +1,33 @@
 const vscode = require("vscode");
 const fs = require("fs");
 const path = require("path");
+const { execFile } = require("child_process");
 
 const STATE_KEY = "gitconnect.liveProject";
 let activeSync = null;
 let outputChannel = null;
 const syncStarts = new Map();
+const LIVE_ENABLED_KEY = "gitconnect.liveEnabled";
+
+function runGit(args, cwd) {
+  return new Promise((resolve, reject) => execFile("git", args, { cwd, windowsHide: true }, (error, stdout, stderr) => {
+    if (error) reject(new Error((stderr || stdout || error.message).trim())); else resolve(stdout.trim());
+  }));
+}
+
+class GitConnectViewProvider {
+  constructor(context) { this.context = context; }
+  getTreeItem(element) { return element; }
+  getChildren() {
+    const enabled = this.context.globalState.get(LIVE_ENABLED_KEY, true);
+    return [
+      [ `Live sync: ${enabled ? "On" : "Off"}`, "gitconnectLive.toggleLive", enabled ? "radio-tower" : "circle-slash" ],
+      [ "Connect ChatGPT", "gitconnectLive.connectChatGPT", "account" ],
+      [ "Connect Claude", "gitconnectLive.connectClaude", "account" ],
+      [ "Commit workspace changes", "gitconnectLive.commit", "git-commit" ],
+    ].map(([label, command, icon]) => { const item = new vscode.TreeItem(label); item.command = { command, title: label }; item.iconPath = new vscode.ThemeIcon(icon); return item; });
+  }
+}
 
 function tokenKey(projectId) {
   return `gitconnect.liveToken.${projectId}`;
@@ -413,6 +435,7 @@ async function initializeSync(context, config, folder) {
 function activate(context) {
   outputChannel = vscode.window.createOutputChannel("Git-Connect Live");
   context.subscriptions.push(outputChannel);
+  context.subscriptions.push(vscode.window.registerTreeDataProvider("gitconnectLive.controls", new GitConnectViewProvider(context)));
   const statusCommand = vscode.commands.registerCommand("gitconnectLive.status", async () => {
     const config = context.globalState.get(STATE_KEY);
     if (config) {
@@ -442,6 +465,33 @@ function activate(context) {
     if (activeSync?.refreshNow) await activeSync.refreshNow();
     else vscode.window.showInformationMessage("Open the matching project clone and connect it from Git-Connect first.");
   }));
+  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.toggleLive", async () => {
+    const enabled = !context.globalState.get(LIVE_ENABLED_KEY, true);
+    await context.globalState.update(LIVE_ENABLED_KEY, enabled);
+    if (enabled) {
+      const config = context.globalState.get(STATE_KEY);
+      if (config) await startSync(context, config);
+    } else if (activeSync) { activeSync.dispose(); activeSync = null; }
+    vscode.window.showInformationMessage(`Git-Connect live sync is now ${enabled ? "on" : "off"}.`);
+  }));
+  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.commit", async () => {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    if (!folder) return vscode.window.showInformationMessage("Open a Git repository first.");
+    const message = await vscode.window.showInputBox({ prompt: "Commit message", placeHolder: "Describe your changes" });
+    if (!message?.trim()) return;
+    try {
+      await runGit(["add", "-A"], folder.uri.fsPath);
+      await runGit(["commit", "-m", message.trim()], folder.uri.fsPath);
+      vscode.window.showInformationMessage("Workspace changes committed. Push them from Source Control when ready.");
+    } catch (error) { vscode.window.showErrorMessage(`Commit failed: ${error.message || error}`); }
+  }));
+  const connectAi = async (provider) => {
+    const base = (vscode.workspace.getConfiguration("gitconnectLive").get("serviceUrl") || "").replace(/\/$/, "");
+    await vscode.env.openExternal(vscode.Uri.parse(`${base}/settings/integrations/ai?provider=${provider}&source=vscode`));
+    vscode.window.showInformationMessage(`Continue in Git-Connect to authorize ${provider}. Review or cancel permissions there.`);
+  };
+  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.connectChatGPT", () => connectAi("chatgpt")));
+  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.connectClaude", () => connectAi("claude")));
   context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.output", () => outputChannel.show(true)));
 
   context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.reconnect", async () => {
@@ -495,7 +545,7 @@ function activate(context) {
   }));
 
   const config = context.globalState.get(STATE_KEY);
-  if (config) startSync(context, config);
+  if (config && context.globalState.get(LIVE_ENABLED_KEY, true)) startSync(context, config);
 }
 
 function deactivate() {

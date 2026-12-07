@@ -17,6 +17,8 @@ Use **Clone & connect live in VS Code** in the Git-Connect code page's Share men
 
 The extension syncs edits, new files, and deletions inside the project's code folder. A remote deletion asks before removing a local file; if both copies changed, you choose which copy to keep. Deletions and edits are shared as live drafts first. GitHub is changed only when someone commits and pushes using Git, or commits from the Git-Connect website.
 
+The Git-Connect activity-bar view provides Live sync On/Off, Connect ChatGPT, Connect Claude, and Commit workspace changes. AI connections open Git-Connect's permission page so the provider authorizes access directly; the extension never asks for or stores an AI password or API key. Commit uses the local Git repository and prompts for a commit message. Push remains under your control in VS Code Source Control.
+
 ## Extension commands
 
 - **Git-Connect: Show Live Sync Status** reports the paired project and matching local clone.
