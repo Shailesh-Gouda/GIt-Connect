@@ -1,522 +1,433 @@
 const vscode = require("vscode");
-const fs = require("fs");
 const path = require("path");
-const { execFile } = require("child_process");
-
-const STATE_KEY = "gitconnect.liveProject";
-let activeSync = null;
-let outputChannel = null;
-const syncStarts = new Map();
-const LIVE_ENABLED_KEY = "gitconnect.liveEnabled";
-
-function runGit(args, cwd) {
-  return new Promise((resolve, reject) => execFile("git", args, { cwd, windowsHide: true }, (error, stdout, stderr) => {
-    if (error) reject(new Error((stderr || stdout || error.message).trim())); else resolve(stdout.trim());
-  }));
-}
-
-class GitConnectViewProvider {
-  constructor(context) { this.context = context; }
-  getTreeItem(element) { return element; }
-  getChildren() {
-    const enabled = this.context.globalState.get(LIVE_ENABLED_KEY, true);
-    return [
-      [ `Live sync: ${enabled ? "On" : "Off"}`, "gitconnectLive.toggleLive", enabled ? "radio-tower" : "circle-slash" ],
-      [ "Connect ChatGPT", "gitconnectLive.connectChatGPT", "account" ],
-      [ "Connect Claude", "gitconnectLive.connectClaude", "account" ],
-      [ "Commit workspace changes", "gitconnectLive.commit", "git-commit" ],
-    ].map(([label, command, icon]) => { const item = new vscode.TreeItem(label); item.command = { command, title: label }; item.iconPath = new vscode.ThemeIcon(icon); return item; });
-  }
-}
-
-function tokenKey(projectId) {
-  return `gitconnect.liveToken.${projectId}`;
-}
-
-function endpoint(base, owner, category, projectId, suffix) {
-  const safeCategory = encodeURIComponent(category);
-  return `${base}/portfolio/${encodeURIComponent(owner)}/projects/${safeCategory}/${projectId}/code/live${suffix}`;
-}
-
-function normalizeRepo(url) {
-  return (url || "").toLowerCase().replace(/^https?:\/\//, "").replace(/\.git$/, "").replace(/\/$/, "");
-}
-
-function matchingWorkspace(config) {
-  const expected = normalizeRepo(config.repoUrl).replace("github.com/", "");
-  for (const folder of vscode.workspace.workspaceFolders || []) {
-    const gitConfig = path.join(folder.uri.fsPath, ".git", "config");
-    try {
-      const contents = fs.readFileSync(gitConfig, "utf8").toLowerCase();
-      const remotes = [...contents.matchAll(/url\s*=\s*([^\r\n]+)/g)].map((match) =>
-        normalizeRepo(match[1].trim()).replace(/^git@github\.com:/, "github.com/")
-      );
-      if (remotes.some((remote) => remote.replace("github.com/", "") === expected)) return folder;
-    } catch {
-      // This folder is not a normal Git clone.
-    }
-  }
-  return null;
-}
-
-async function apiFetch(config, token, url, options = {}) {
-  const response = await fetch(url, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...(options.headers || {}),
-    },
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Git-Connect returned ${response.status}.`);
-  return data;
-}
-
-function safeFilePath(root, codeRoot, relativePath) {
-  const clean = (relativePath || "").replace(/\\/g, "/").replace(/^\/+/, "");
-  if (!clean || clean.split("/").some((part) => !part || part === "." || part === "..")) return null;
-  const target = path.resolve(root, ...clean.split("/"));
-  const prefix = path.resolve(codeRoot) + path.sep;
-  return target.startsWith(prefix) ? target : null;
-}
-
-async function redeemPair(context, base, pairCode) {
-  const response = await fetch(`${base}/code/live/redeem`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ pair_code: pairCode }),
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "The pairing link could not be used.");
-
-  const config = {
-    base: base.replace(/\/$/, ""),
-    owner: data.github_login,
-    category: data.category,
-    projectId: data.project_id,
-    codePath: (data.code_path || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, ""),
-    repoUrl: data.repo_url,
-  };
-  if (!config.codePath || !config.repoUrl) throw new Error("This project is missing its repository folder information.");
-
-  const shouldClone = !matchingWorkspace(config);
-  if (shouldClone) config.seedBaselineOnFirstSync = true;
-  await context.globalState.update(STATE_KEY, config);
-  await context.secrets.store(tokenKey(config.projectId), data.access_token);
-  vscode.window.showInformationMessage("Git-Connect live access is paired. Open the cloned project in VS Code to start syncing.");
-
-  if (shouldClone) {
-    try {
-      await vscode.commands.executeCommand("git.clone", config.repoUrl);
-    } catch (error) {
-      vscode.window.showErrorMessage(`Could not start the Git clone: ${error.message || error}`);
-    }
-  }
-  return config;
-}
-
-async function startSync(context, config) {
-  const folder = matchingWorkspace(config);
-  if (!folder) return;
-  const syncKey = `${config.projectId}:${folder.uri.fsPath}`;
-  if (activeSync?.projectId === config.projectId && activeSync.root === folder.uri.fsPath) return;
-  if (syncStarts.has(syncKey)) return syncStarts.get(syncKey);
-  const starting = initializeSync(context, config, folder);
-  syncStarts.set(syncKey, starting);
-  try {
-    await starting;
-  } finally {
-    if (syncStarts.get(syncKey) === starting) syncStarts.delete(syncKey);
-  }
-}
-
-async function initializeSync(context, config, folder) {
-  if (activeSync) activeSync.dispose();
-
-  const token = await context.secrets.get(tokenKey(config.projectId));
-  if (!token) {
-    vscode.window.showWarningMessage("Reconnect this project from Git-Connect to refresh its VS Code access.");
-    return;
-  }
-  const root = folder.uri.fsPath;
-  const codeRoot = path.resolve(root, ...config.codePath.split("/"));
-  const prefix = path.relative(root, codeRoot).replace(/\\/g, "/");
-  if (!prefix || prefix.startsWith("..") || path.isAbsolute(prefix)) {
-    vscode.window.showErrorMessage("The project code folder is outside this repository.");
-    return;
-  }
-
-  const revisions = new Map();
-  const syncedContents = new Map();
-  const saveTimers = new Map();
-  const saving = new Set();
-  const blocked = new Set();
-  const updating = new Set();
-  const disposables = [];
-  const extensionSettings = vscode.workspace.getConfiguration("gitconnectLive");
-  const configuredExcludes = extensionSettings.get("excludePatterns", ["**/.git/**", "**/node_modules/**"]);
-  const excludedMatchers = (Array.isArray(configuredExcludes) ? configuredExcludes : []).filter((item) => typeof item === "string").map((pattern) => {
-    const value = pattern.replace(/\\/g, "/");
-    let source = "";
-    for (let i = 0; i < value.length;) {
-      const char = value[i];
-      if (char === "*" && value[i + 1] === "*") {
-        if (value[i + 2] === "/") { source += "(?:.*/)?"; i += 3; }
-        else { source += ".*"; i += 2; }
-      } else if (char === "*") { source += "[^/]*"; i += 1; }
-      else if (char === "?") { source += "[^/]"; i += 1; }
-      else { source += "\\.^$+()|{}[]".includes(char) ? "\\" + char : char; i += 1; }
-    }
-    return new RegExp("^" + source + "$", "i");
-  });
-  const isExcluded = (file) => excludedMatchers.some((matcher) => matcher.test(file));
-  const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 20);
-  status.text = "$(sync~spin) Git-Connect Live";
-  status.tooltip = "Syncing project drafts without Git commits";
-  status.show();
-  disposables.push(status);
-
-  const liveUrl = (suffix = "") => endpoint(config.base, config.owner, config.category, config.projectId, suffix);
-  const localPath = (relative) => safeFilePath(root, codeRoot, relative);
-  const relativePath = (documentUri) => {
-    const abs = path.resolve(documentUri.fsPath);
-    const rel = path.relative(codeRoot, abs).replace(/\\/g, "/");
-    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
-    if (rel.split("/").some((part) => part === "." || part === "..")) return null;
-    const file = `${prefix}/${rel}`;
-    return isExcluded(file) ? null : file;
-  };
-
-  const installRemote = async (draft, force = false) => {
-    const target = localPath(draft.file_path);
-    if (!target) return;
-    const uri = vscode.Uri.file(target);
-    const openDoc = vscode.workspace.textDocuments.find((doc) => doc.uri.fsPath === target);
-    let current = null;
-    if (openDoc) current = openDoc.getText();
-    else {
-      try { current = (await vscode.workspace.fs.readFile(uri)).toString(); }
-      catch { current = null; }
-    }
-
-    const known = syncedContents.get(draft.file_path);
-    if (!force && current !== null && current !== draft.content && (known === undefined || current !== known) && !saving.has(draft.file_path)) {
-      blocked.add(draft.file_path);
-      revisions.set(draft.file_path, Number(draft.revision));
-      const choice = await vscode.window.showWarningMessage(
-        `Both sides changed ${draft.file_path}. Choose which version to keep.`,
-        "Use shared version",
-        "Keep my local version"
-      );
-      if (choice === "Use shared version") {
-        blocked.delete(draft.file_path);
-        await installRemote(draft, true);
-      } else if (choice === "Keep my local version") {
-        blocked.delete(draft.file_path);
-        await pushFile(draft.file_path, current);
-      }
-      return;
-    }
-    if (current === draft.content) {
-      revisions.set(draft.file_path, Number(draft.revision));
-      syncedContents.set(draft.file_path, draft.content);
-      return;
-    }
-
-    revisions.set(draft.file_path, Number(draft.revision));
-    syncedContents.set(draft.file_path, draft.content);
-    updating.add(draft.file_path);
-    try {
-      await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(target)));
-      if (openDoc) {
-        const edit = new vscode.WorkspaceEdit();
-        edit.replace(uri, new vscode.Range(openDoc.positionAt(0), openDoc.positionAt(openDoc.getText().length)), draft.content);
-        await vscode.workspace.applyEdit(edit);
-        await openDoc.save();
-      } else {
-        await vscode.workspace.fs.writeFile(uri, Buffer.from(draft.content, "utf8"));
-      }
-    } finally {
-      updating.delete(draft.file_path);
-    }
-  };
-
-  const pushFile = async (file, content) => {
-    if (updating.has(file) || saving.has(file) || blocked.has(file) || content === syncedContents.get(file)) return;
-    saving.add(file);
-    let saved = false;
-    try {
-      const data = await apiFetch(config, token, liveUrl(), {
-        method: "POST",
-        body: JSON.stringify({ file_path: file, content, revision: revisions.get(file) || 0 }),
-      });
-      revisions.set(file, Number(data.revision));
-      syncedContents.set(file, content);
-      status.text = "$(sync) Git-Connect Live";
-      saved = true;
-    } catch (error) {
-      status.text = "$(warning) Git-Connect Sync Conflict";
-      outputChannel?.appendLine(`Could not sync ${file}: ${error.message || error}`);
-      vscode.window.showWarningMessage(`${file}: ${error.message || error}. Your local file was kept.`);
-    } finally {
-      saving.delete(file);
-      if (saved) {
-        const doc = vscode.workspace.textDocuments.find((item) => relativePath(item.uri) === file);
-        if (doc && doc.getText() !== syncedContents.get(file)) queueDocument(doc);
-      }
-    }
-  };
-
-  const pushDelete = async (file) => {
-    if (updating.has(file) || saving.has(file) || blocked.has(file)) return;
-    const timer = saveTimers.get(file);
-    if (timer) clearTimeout(timer);
-    saveTimers.delete(file);
-    saving.add(file);
-    try {
-      const data = await apiFetch(config, token, liveUrl("/delete"), {
-        method: "POST",
-        body: JSON.stringify({ file_path: file, revision: revisions.get(file) || 0 }),
-      });
-      revisions.set(file, Number(data.revision));
-      syncedContents.delete(file);
-      status.text = "$(sync) Git-Connect Live";
-    } catch (error) {
-      status.text = "$(warning) Git-Connect Sync Conflict";
-      outputChannel?.appendLine(`Could not sync deletion of ${file}: ${error.message || error}`);
-      vscode.window.showWarningMessage(`${file}: ${error.message || error}. The shared file was kept.`);
-    } finally {
-      saving.delete(file);
-    }
-  };
-
-  const installRemoteDelete = async (draft) => {
-    const target = localPath(draft.file_path);
-    if (!target) return;
-    let current = null;
-    try { current = (await vscode.workspace.fs.readFile(vscode.Uri.file(target))).toString(); }
-    catch { current = null; }
-    const known = syncedContents.get(draft.file_path);
-    revisions.set(draft.file_path, Number(draft.revision));
-    if (current === null) { syncedContents.delete(draft.file_path); return; }
-    if (known !== undefined && current !== known) {
-      blocked.add(draft.file_path);
-      const choice = await vscode.window.showWarningMessage(
-        `A collaborator deleted ${draft.file_path}, but your local copy has edits. Choose which version to keep.`,
-        "Delete my copy",
-        "Keep my copy"
-      );
-      blocked.delete(draft.file_path);
-      if (choice === "Keep my copy") await pushFile(draft.file_path, current);
-      else if (choice === "Delete my copy") {
-        updating.add(draft.file_path);
-        try { await vscode.workspace.fs.delete(vscode.Uri.file(target)); } finally { updating.delete(draft.file_path); }
-        syncedContents.delete(draft.file_path);
-      }
-      return;
-    }
-    const choice = await vscode.window.showWarningMessage(`A collaborator deleted ${draft.file_path}. Remove your local copy too?`, "Delete local file", "Keep local file");
-    if (choice === "Delete local file") {
-      updating.add(draft.file_path);
-      try { await vscode.workspace.fs.delete(vscode.Uri.file(target)); } finally { updating.delete(draft.file_path); }
-      syncedContents.delete(draft.file_path);
-    } else if (choice === "Keep local file") {
-      await pushFile(draft.file_path, current);
-    }
-  };
-
-  const queueDocument = (document) => {
-    if (document.uri.scheme !== "file") return;
-    const file = relativePath(document.uri);
-    if (!file || updating.has(file)) return;
-    const previous = saveTimers.get(file);
-    if (previous) clearTimeout(previous);
-    saveTimers.set(file, setTimeout(() => {
-      saveTimers.delete(file);
-      pushFile(file, document.getText());
-    }, 450));
-  };
-
-  let refreshing = false;
-  let initializing = true;
-  const refresh = async () => {
-    if (refreshing || initializing) return;
-    refreshing = true;
-    try {
-      const data = await apiFetch(config, token, liveUrl("/snapshot"));
-      for (const draft of data.drafts || []) {
-        if (saving.has(draft.file_path) || saveTimers.has(draft.file_path)) continue;
-        const currentRevision = revisions.get(draft.file_path) || 0;
-        if (Number(draft.revision) > currentRevision) {
-          if (draft.deleted) await installRemoteDelete(draft);
-          else await installRemote(draft);
-        }
-      }
-      status.text = "$(sync) Git-Connect Live";
-    } catch (error) {
-      status.text = "$(warning) Git-Connect Offline";
-      status.tooltip = error.message || "Live sync disconnected";
-      outputChannel?.appendLine(`Live sync check failed: ${error.message || error}`);
-    } finally {
-      refreshing = false;
-    }
-  };
-
-  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, `${prefix}/**/*`));
-  watcher.onDidChange((uri) => {
-    const doc = vscode.workspace.textDocuments.find((item) => item.uri.fsPath === uri.fsPath);
-    if (doc) queueDocument(doc);
-    else {
-      const file = relativePath(uri);
-      if (!file || updating.has(file)) return;
-      const target = localPath(file);
-      vscode.workspace.fs.readFile(uri).then((bytes) => pushFile(file, Buffer.from(bytes).toString("utf8"))).catch(() => {});
-    }
-  }, null, disposables);
-  watcher.onDidCreate((uri) => {
-    const file = relativePath(uri);
-    if (!file || updating.has(file)) return;
-    vscode.workspace.fs.readFile(uri).then((bytes) => pushFile(file, Buffer.from(bytes).toString("utf8"))).catch(() => {});
-  }, null, disposables);
-  watcher.onDidDelete((uri) => {
-    const file = relativePath(uri);
-    if (file && !updating.has(file)) pushDelete(file);
-  }, null, disposables);
-  disposables.push(watcher);
-  disposables.push(vscode.workspace.onDidChangeTextDocument((event) => queueDocument(event.document)));
-  disposables.push(vscode.workspace.onDidSaveTextDocument(queueDocument));
-
-  activeSync = {
-    projectId: config.projectId,
-    root,
-    refreshNow: refresh,
-    dispose() {
-      clearInterval(interval);
-      for (const timer of saveTimers.values()) clearTimeout(timer);
-      for (const disposable of disposables) disposable.dispose();
-    },
-  };
-  const syncIntervalMs = Math.min(30000, Math.max(1000, Number(extensionSettings.get("syncIntervalMs", 1400)) || 1400));
-  const interval = setInterval(refresh, syncIntervalMs);
-  if (config.seedBaselineOnFirstSync) {
-    try {
-      const localFiles = await vscode.workspace.findFiles(
-        new vscode.RelativePattern(folder, `${prefix}/**/*`),
-        "**/{.git,node_modules}/**",
-        2000
-      );
-      for (const uri of localFiles) {
-        const file = relativePath(uri);
-        if (!file || saving.has(file) || saveTimers.has(file)) continue;
-        const bytes = await vscode.workspace.fs.readFile(uri);
-        revisions.set(file, 0);
-        syncedContents.set(file, Buffer.from(bytes).toString("utf8"));
-      }
-      const savedConfig = { ...config };
-      delete savedConfig.seedBaselineOnFirstSync;
-      await context.globalState.update(STATE_KEY, savedConfig);
-      delete config.seedBaselineOnFirstSync;
-    } catch (error) {
-      status.tooltip = `Could not seed the cloned repository baseline: ${error.message || error}`;
-      const savedConfig = { ...config };
-      delete savedConfig.seedBaselineOnFirstSync;
-      await context.globalState.update(STATE_KEY, savedConfig);
-      delete config.seedBaselineOnFirstSync;
-    }
-  }
-  for (const document of vscode.workspace.textDocuments) {
-    if (document.isDirty && relativePath(document.uri)) queueDocument(document);
-  }
-  initializing = false;
-  await refresh();
-}
+const store = require("./src/store");
+const sync = require("./src/sync");
+const gitOps = require("./src/gitOps");
+const { ControlsView } = require("./src/panel");
+const { STATE_KEY, LIVE_ENABLED_KEY } = require("./src/constants");
 
 function activate(context) {
-  outputChannel = vscode.window.createOutputChannel("Git-Connect Live");
-  context.subscriptions.push(outputChannel);
-  context.subscriptions.push(vscode.window.registerTreeDataProvider("gitconnectLive.controls", new GitConnectViewProvider(context)));
-  const statusCommand = vscode.commands.registerCommand("gitconnectLive.status", async () => {
-    const config = context.globalState.get(STATE_KEY);
-    if (config) {
-      await startSync(context, config);
-      const folder = matchingWorkspace(config);
-      vscode.window.showInformationMessage(folder
-        ? `Git-Connect is connected to ${config.owner}/${config.category} in ${path.basename(folder.uri.fsPath)}.`
-        : "Project access is saved. Open the matching GitHub clone to start live sync.");
-    }
-    else vscode.window.showInformationMessage("Open an authorized Git-Connect project and choose Share → Connect live drafts in VS Code.");
-  });
-  context.subscriptions.push(statusCommand);
+  const output = vscode.window.createOutputChannel("Git-Connect Live");
+  store.channel = output;
+  context.subscriptions.push(output);
 
-  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.pair", async () => {
-    const config = context.globalState.get(STATE_KEY);
-    if (!config) return vscode.window.showInformationMessage("Open an authorized project on Git-Connect, then choose Share → Clone & connect live in VS Code.");
-    const url = `${config.base}/portfolio/${encodeURIComponent(config.owner)}/projects/${encodeURIComponent(config.category)}/${config.projectId}/code`;
-    await vscode.env.openExternal(vscode.Uri.parse(url));
-    vscode.window.showInformationMessage("On the Git-Connect page, open Share and choose Clone & connect live in VS Code to create a fresh access token.");
-  }));
+  /* ---------- helpers ---------- */
 
-  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.syncNow", async () => {
-    if (!activeSync) {
-      const config = context.globalState.get(STATE_KEY);
-      if (config) await startSync(context, config);
+  const getConfig = () => context.globalState.get(STATE_KEY);
+  const isLiveEnabled = () => context.globalState.get(LIVE_ENABLED_KEY, true);
+  const serviceBase = () => {
+    const base = (vscode.workspace.getConfiguration("gitconnectLive").get("serviceUrl") || "").replace(/\/$/, "");
+    return base.startsWith("https://") ? base : null;
+  };
+  const projectUrl = (config) =>
+    `${config.base}/portfolio/${encodeURIComponent(config.owner)}/projects/${encodeURIComponent(config.category)}/${config.projectId}/code`;
+
+  const deriveSyncState = (config, enabled, folder) => {
+    if (!config) return "notconnected";
+    if (!enabled) return "paused";
+    if (!folder) return "noclone";
+    return store.sync.state === "idle" ? "syncing" : store.sync.state;
+  };
+
+  const gitFolder = () => {
+    const config = getConfig();
+    return (config && sync.matchingWorkspace(config)) || vscode.workspace.workspaceFolders?.[0] || null;
+  };
+
+  let busy = null;
+  const withBusy = async (label, task) => {
+    if (busy) return;
+    busy = label;
+    view.refresh(0);
+    try {
+      return await task();
+    } finally {
+      busy = null;
+      view.refresh(0);
     }
-    if (activeSync?.refreshNow) await activeSync.refreshNow();
-    else vscode.window.showInformationMessage("Open the matching project clone and connect it from Git-Connect first.");
-  }));
-  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.toggleLive", async () => {
-    const enabled = !context.globalState.get(LIVE_ENABLED_KEY, true);
+  };
+
+  const fail = (prefix, error) => {
+    const message = `${prefix}: ${error?.message || error}`;
+    store.log("error", message);
+    view.notice("error", message);
+    vscode.window.showErrorMessage(message);
+  };
+
+  /* ---------- sidebar state ---------- */
+
+  async function getState() {
+    const config = getConfig();
+    const enabled = isLiveEnabled();
+    const syncFolder = config ? sync.matchingWorkspace(config) : null;
+    const folder = syncFolder || vscode.workspace.workspaceFolders?.[0] || null;
+
+    let git = { ok: false, reason: "no-folder" };
+    if (folder) {
+      git = await gitOps.summary(folder.uri.fsPath);
+      if (git.ok) for (const f of git.files) f.live = !!syncFolder && enabled && sync.isTracked(config, f.path);
+    }
+    return {
+      project: config ? `${config.owner}/${config.category}` : null,
+      liveEnabled: enabled,
+      syncState: deriveSyncState(config, enabled, syncFolder),
+      syncDetail: store.sync.detail,
+      lastSync: store.lastSync,
+      busy,
+      git,
+      activity: store.activity.slice(0, 30),
+    };
+  }
+
+  async function findChange(relPath) {
+    const folder = gitFolder();
+    if (!folder) throw new Error("Open a folder first.");
+    const git = await gitOps.summary(folder.uri.fsPath);
+    if (!git.ok) throw new Error("This folder isn't a Git repository.");
+    const file = git.files.find((f) => f.path === relPath);
+    if (!file) throw new Error(`${relPath} no longer has changes.`);
+    return { git, file, abs: path.join(git.root, ...file.path.split("/")) };
+  }
+
+  /* ---------- actions ---------- */
+
+  async function setLive(enabled) {
     await context.globalState.update(LIVE_ENABLED_KEY, enabled);
+    const config = getConfig();
     if (enabled) {
-      const config = context.globalState.get(STATE_KEY);
-      if (config) await startSync(context, config);
-    } else if (activeSync) { activeSync.dispose(); activeSync = null; }
-    vscode.window.showInformationMessage(`Git-Connect live sync is now ${enabled ? "on" : "off"}.`);
-  }));
-  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.commit", async () => {
-    const folder = vscode.workspace.workspaceFolders?.[0];
+      if (config) await sync.startSync(context, config);
+    } else {
+      sync.stopSync();
+    }
+    store.log("info", `Live sync turned ${enabled ? "on" : "off"}`);
+    updateStatusBar();
+    view.refresh(0);
+  }
+
+  async function doCommit({ files, message, push }) {
+    if (typeof message !== "string" || !message.trim()) throw new Error("Write a commit message first.");
+    if (!Array.isArray(files) || !files.length) throw new Error("Tick at least one file to commit.");
+    await withBusy(push ? "Committing and pushing…" : "Committing…", async () => {
+      const folder = gitFolder();
+      if (!folder) throw new Error("Open a folder first.");
+      const git = await gitOps.summary(folder.uri.fsPath);
+      if (!git.ok) throw new Error("This folder isn't a Git repository.");
+      const wanted = new Set(files);
+      const selected = git.files.filter((f) => wanted.has(f.path));
+      if (!selected.length) throw new Error("Those files no longer have changes.");
+      try {
+        await gitOps.commit(git.root, selected, message.trim().slice(0, 1000));
+      } catch (error) {
+        return fail("Commit failed", error);
+      }
+      store.log("commit", `Committed ${selected.length} file${selected.length === 1 ? "" : "s"}: ${message.trim()}`);
+      view.post({ type: "clearMessage" });
+      if (!push) return view.notice("ok", `Committed ${selected.length} file${selected.length === 1 ? "" : "s"}. Push when you're ready.`);
+      try {
+        await vscode.commands.executeCommand("git.push", vscode.Uri.file(git.root));
+        store.log("push", "Pushed to the remote");
+        view.notice("ok", "Committed and pushed.");
+      } catch (error) {
+        fail("Committed, but push failed", error);
+      }
+    });
+  }
+
+  async function runGitCommand(command, label, doneText) {
+    await withBusy(label, async () => {
+      const folder = gitFolder();
+      if (!folder) return view.notice("error", "Open a folder first.");
+      try {
+        await vscode.commands.executeCommand(command, vscode.Uri.file(folder.uri.fsPath));
+        store.log(command === "git.pull" ? "pull" : "push", doneText);
+        view.notice("ok", doneText);
+      } catch (error) {
+        fail(`${label.replace("…", "")} failed`, error);
+      }
+    });
+  }
+
+  async function excludeFromSync(relPath) {
+    const config = getConfig();
+    if (!config || !sync.isTracked(config, relPath)) return view.notice("error", "That file isn't part of live sync.");
+    const settings = vscode.workspace.getConfiguration("gitconnectLive");
+    const patterns = settings.get("excludePatterns", []);
+    if (!patterns.includes(relPath)) {
+      const target = vscode.workspace.workspaceFolders?.length ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
+      await settings.update("excludePatterns", [...patterns, relPath], target);
+    }
+    store.log("info", `${relPath} is no longer shared by live sync`);
+    view.notice("ok", `${path.posix.basename(relPath)} stays on this computer from now on. Edit the exclude list in Settings to undo.`);
+  }
+
+  async function discardChange(relPath) {
+    const { git, file, abs } = await findChange(relPath);
+    const live = !!getConfig() && isLiveEnabled() && sync.isTracked(getConfig(), file.path);
+    const detail = [
+      file.status === "U" || file.status === "A" ? "The new file will be moved to your trash." : "Your edits to this file will be lost.",
+      live ? "Live sync is on, so the reverted version will be shared with collaborators too." : "",
+    ].filter(Boolean).join(" ");
+    const choice = await vscode.window.showWarningMessage(`Discard changes to ${file.path}?`, { modal: true, detail }, "Discard");
+    if (choice !== "Discard") return;
+    try {
+      const result = await gitOps.discard(git.root, file.path, file.status);
+      if (result === "trash") await vscode.workspace.fs.delete(vscode.Uri.file(abs), { useTrash: true });
+      store.log("info", `Discarded changes to ${file.path}`);
+      view.notice("ok", `Discarded changes to ${path.posix.basename(file.path)}.`);
+    } catch (error) {
+      fail("Couldn't discard", error);
+    }
+    view.refresh(0);
+  }
+
+  async function newFile() {
+    const config = getConfig();
+    const syncFolder = config ? sync.matchingWorkspace(config) : null;
+    const folder = syncFolder || vscode.workspace.workspaceFolders?.[0];
+    if (!folder) return vscode.window.showInformationMessage("Open a folder first.");
+    const base = syncFolder ? path.resolve(folder.uri.fsPath, ...config.codePath.split("/")) : folder.uri.fsPath;
+    const name = await vscode.window.showInputBox({
+      title: "New file",
+      prompt: syncFolder ? `Created inside ${config.codePath} and shared with collaborators` : "Path relative to the workspace folder",
+      placeHolder: "src/example.js",
+      validateInput: (value) => {
+        const clean = value.trim().replace(/\\/g, "/");
+        if (!clean) return "Enter a file name.";
+        if (clean.startsWith("/") || /^[a-zA-Z]:/.test(clean) || clean.split("/").some((p) => p === ".." || p === "." || !p)) return "Use a simple relative path like src/app.js.";
+        return null;
+      },
+    });
+    if (!name) return;
+    const target = path.resolve(base, ...name.trim().replace(/\\/g, "/").split("/"));
+    if (!target.startsWith(path.resolve(base) + path.sep)) return;
+    const uri = vscode.Uri.file(target);
+    try {
+      await vscode.workspace.fs.stat(uri);
+    } catch {
+      await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(target)));
+      await vscode.workspace.fs.writeFile(uri, new Uint8Array());
+    }
+    await vscode.window.showTextDocument(uri);
+  }
+
+  /* ---------- status bar ---------- */
+
+  const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 20);
+  statusBar.command = "gitconnectLive.openPanel";
+  context.subscriptions.push(statusBar);
+
+  function updateStatusBar() {
+    const config = getConfig();
+    if (!config) return statusBar.hide();
+    const syncFolder = sync.matchingWorkspace(config);
+    const state = deriveSyncState(config, isLiveEnabled(), syncFolder);
+    const table = {
+      live: ["$(broadcast) Git-Connect: Live", "Live sync is on. Click to open Git-Connect."],
+      syncing: ["$(sync~spin) Git-Connect", "Connecting to Git-Connect…"],
+      paused: ["$(debug-pause) Git-Connect: Paused", "Live sync is paused. Click to open Git-Connect."],
+      offline: ["$(warning) Git-Connect: Offline", store.sync.detail || "Can't reach Git-Connect."],
+      conflict: ["$(warning) Git-Connect: Attention", store.sync.detail || "A file could not sync."],
+      noclone: ["$(folder) Git-Connect: Open clone", "Open the cloned repository folder to start syncing."],
+      needsreconnect: ["$(warning) Git-Connect: Reconnect", "Access expired. Reconnect from Git-Connect."],
+    };
+    const [text, tooltip] = table[state] || table.syncing;
+    statusBar.text = text;
+    statusBar.tooltip = tooltip;
+    statusBar.backgroundColor = ["offline", "conflict", "needsreconnect"].includes(state)
+      ? new vscode.ThemeColor("statusBarItem.warningBackground")
+      : undefined;
+    statusBar.show();
+  }
+
+  /* ---------- sidebar wiring ---------- */
+
+  const run = (command) => vscode.commands.executeCommand(command);
+
+  const view = new ControlsView(context, {
+    getState,
+    async onMessage(msg) {
+      if (!msg || typeof msg.type !== "string") return;
+      switch (msg.type) {
+        case "ready": return view.refresh(0);
+        case "toggleLive": return setLive(!isLiveEnabled());
+        case "syncNow": return run("gitconnectLive.syncNow");
+        case "reconnect": return run("gitconnectLive.reconnect");
+        case "disconnect": return run("gitconnectLive.disconnect");
+        case "output": return run("gitconnectLive.output");
+        case "openSite": return run("gitconnectLive.openSite");
+        case "quickOpen": return run("workbench.action.quickOpen");
+        case "newFile": return run("gitconnectLive.newFile");
+        case "openFolder": return run("workbench.action.files.openFolder");
+        case "pull": return runGitCommand("git.pull", "Pulling…", "Pulled the latest changes.");
+        case "push": return runGitCommand("git.push", "Pushing…", "Pushed to the remote.");
+        case "connectAI":
+          if (msg.provider === "chatgpt") return run("gitconnectLive.connectChatGPT");
+          if (msg.provider === "claude") return run("gitconnectLive.connectClaude");
+          return;
+        case "suggest": {
+          const folder = gitFolder();
+          const git = folder ? await gitOps.summary(folder.uri.fsPath) : null;
+          const wanted = new Set(Array.isArray(msg.files) ? msg.files : []);
+          const chosen = git?.ok ? git.files.filter((f) => wanted.has(f.path)) : [];
+          return view.post({ type: "suggestion", text: gitOps.suggestMessage(chosen) });
+        }
+        case "commit":
+          try {
+            return await doCommit({ files: msg.files, message: msg.message, push: !!msg.push });
+          } catch (error) {
+            return view.notice("error", error.message);
+          }
+        case "openFile": {
+          const { abs, file } = await findChange(String(msg.path));
+          if (file.status === "D") return vscode.commands.executeCommand("git.openChange", vscode.Uri.file(abs));
+          return vscode.window.showTextDocument(vscode.Uri.file(abs));
+        }
+        case "openDiff": {
+          const { abs } = await findChange(String(msg.path));
+          try {
+            return await vscode.commands.executeCommand("git.openChange", vscode.Uri.file(abs));
+          } catch {
+            return vscode.window.showTextDocument(vscode.Uri.file(abs));
+          }
+        }
+        case "discard": return discardChange(String(msg.path));
+        case "exclude": return excludeFromSync(String(msg.path));
+      }
+    },
+  });
+
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider("gitconnectLive.controls", view)
+  );
+
+  // Refresh the sidebar and status bar when things change.
+  store.on("change", () => { updateStatusBar(); view.refresh(); });
+  store.on("synced", (value) => view.post({ type: "lastSync", value }));
+  const poll = setInterval(() => view.refresh(), 5000);
+  context.subscriptions.push({ dispose: () => clearInterval(poll) });
+  const fsWatcher = vscode.workspace.createFileSystemWatcher("**/*");
+  const bump = () => view.refresh(600);
+  fsWatcher.onDidChange(bump);
+  fsWatcher.onDidCreate(bump);
+  fsWatcher.onDidDelete(bump);
+  context.subscriptions.push(fsWatcher);
+  context.subscriptions.push(vscode.window.onDidChangeWindowState((e) => { if (e.focused) view.refresh(0); }));
+
+  /* ---------- commands ---------- */
+
+  const register = (id, fn) => context.subscriptions.push(vscode.commands.registerCommand(id, fn));
+
+  register("gitconnectLive.openPanel", () => run("workbench.view.extension.gitconnectLive"));
+
+  register("gitconnectLive.status", async () => {
+    const config = getConfig();
+    if (!config) return vscode.window.showInformationMessage("Open an authorized Git-Connect project and choose Share → Clone & connect live in VS Code.");
+    if (isLiveEnabled()) await sync.startSync(context, config);
+    const folder = sync.matchingWorkspace(config);
+    vscode.window.showInformationMessage(
+      folder
+        ? `Git-Connect is connected to ${config.owner}/${config.category} in ${path.basename(folder.uri.fsPath)}.`
+        : "Project access is saved. Open the matching GitHub clone to start live sync."
+    );
+  });
+
+  register("gitconnectLive.pair", async () => {
+    const config = getConfig();
+    if (!config) return vscode.window.showInformationMessage("Open an authorized project on Git-Connect, then choose Share → Clone & connect live in VS Code.");
+    await vscode.env.openExternal(vscode.Uri.parse(projectUrl(config)));
+    vscode.window.showInformationMessage("On the Git-Connect page, open Share and choose Clone & connect live in VS Code to create a fresh access token.");
+  });
+
+  register("gitconnectLive.openSite", async () => {
+    const config = getConfig();
+    const url = config ? projectUrl(config) : serviceBase();
+    if (!url) return vscode.window.showErrorMessage("Set gitconnectLive.serviceUrl to your Git-Connect HTTPS address first.");
+    await vscode.env.openExternal(vscode.Uri.parse(url));
+  });
+
+  register("gitconnectLive.syncNow", async () => {
+    const config = getConfig();
+    if (config && !isLiveEnabled()) return view.notice("error", "Live sync is off. Turn it on first.");
+    if (!sync.isActive() && config) await sync.startSync(context, config);
+    if (sync.isActive()) {
+      await sync.refreshNow();
+      view.notice("ok", "Checked for collaborator updates.");
+    } else vscode.window.showInformationMessage("Open the matching project clone and connect it from Git-Connect first.");
+  });
+
+  register("gitconnectLive.toggleLive", () => setLive(!isLiveEnabled()));
+
+  register("gitconnectLive.commit", async () => {
+    const folder = gitFolder();
     if (!folder) return vscode.window.showInformationMessage("Open a Git repository first.");
-    const message = await vscode.window.showInputBox({ prompt: "Commit message", placeHolder: "Describe your changes" });
+    const git = await gitOps.summary(folder.uri.fsPath);
+    if (!git.ok) return vscode.window.showInformationMessage("This folder isn't a Git repository.");
+    if (!git.files.length) return vscode.window.showInformationMessage("There are no changes to commit.");
+    const message = await vscode.window.showInputBox({
+      prompt: `Commit ${git.files.length} changed file${git.files.length === 1 ? "" : "s"} on ${git.branch}`,
+      value: gitOps.suggestMessage(git.files),
+      placeHolder: "Describe your changes",
+    });
     if (!message?.trim()) return;
     try {
-      await runGit(["add", "-A"], folder.uri.fsPath);
-      await runGit(["commit", "-m", message.trim()], folder.uri.fsPath);
-      vscode.window.showInformationMessage("Workspace changes committed. Push them from Source Control when ready.");
-    } catch (error) { vscode.window.showErrorMessage(`Commit failed: ${error.message || error}`); }
-  }));
+      await doCommit({ files: git.files.map((f) => f.path), message, push: false });
+      vscode.window.showInformationMessage("Changes committed. Push them from the Git-Connect panel or Source Control.");
+    } catch (error) {
+      vscode.window.showErrorMessage(error.message);
+    }
+  });
+
+  register("gitconnectLive.push", () => runGitCommand("git.push", "Pushing…", "Pushed to the remote."));
+  register("gitconnectLive.pull", () => runGitCommand("git.pull", "Pulling…", "Pulled the latest changes."));
+  register("gitconnectLive.newFile", newFile);
+  register("gitconnectLive.quickOpen", () => run("workbench.action.quickOpen"));
+  register("gitconnectLive.openSettings", () => vscode.commands.executeCommand("workbench.action.openSettings", "gitconnectLive"));
+  register("gitconnectLive.output", () => output.show(true));
+
   const connectAi = async (provider) => {
-    const base = (vscode.workspace.getConfiguration("gitconnectLive").get("serviceUrl") || "").replace(/\/$/, "");
+    const base = serviceBase();
+    if (!base) return vscode.window.showErrorMessage("Set gitconnectLive.serviceUrl to your Git-Connect HTTPS address first.");
     await vscode.env.openExternal(vscode.Uri.parse(`${base}/settings/integrations/ai?provider=${provider}&source=vscode`));
     vscode.window.showInformationMessage(`Continue in Git-Connect to authorize ${provider}. Review or cancel permissions there.`);
   };
-  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.connectChatGPT", () => connectAi("chatgpt")));
-  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.connectClaude", () => connectAi("claude")));
-  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.output", () => outputChannel.show(true)));
+  register("gitconnectLive.connectChatGPT", () => connectAi("chatgpt"));
+  register("gitconnectLive.connectClaude", () => connectAi("claude"));
 
-  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.reconnect", async () => {
-    const config = context.globalState.get(STATE_KEY);
+  register("gitconnectLive.reconnect", async () => {
+    const config = getConfig();
     if (!config) return vscode.window.showInformationMessage("Pair a project from Git-Connect first.");
-    if (activeSync) { activeSync.dispose(); activeSync = null; }
-    await startSync(context, config);
-    vscode.window.showInformationMessage("Git-Connect reconnect requested. Check the status bar for sync state.");
-  }));
+    sync.stopSync();
+    await context.globalState.update(LIVE_ENABLED_KEY, true);
+    await sync.startSync(context, config);
+    store.log("info", "Reconnected live sync");
+    updateStatusBar();
+    view.refresh(0);
+  });
 
-  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.disconnect", async () => {
-    const config = context.globalState.get(STATE_KEY);
+  register("gitconnectLive.disconnect", async () => {
+    const config = getConfig();
     if (!config) return vscode.window.showInformationMessage("No Git-Connect project is connected.");
-    const choice = await vscode.window.showWarningMessage("Disconnect live sync for this project? Your local files and GitHub repository will stay as they are.", "Disconnect");
+    const choice = await vscode.window.showWarningMessage(
+      "Disconnect live sync for this project? Your local files and GitHub repository will stay as they are.",
+      { modal: true },
+      "Disconnect"
+    );
     if (choice !== "Disconnect") return;
-    const token = await context.secrets.get(tokenKey(config.projectId));
+    const token = await context.secrets.get(sync.tokenKey(config.projectId));
     if (token) {
-      try { await apiFetch(config, token, endpoint(config.base, config.owner, config.category, config.projectId, "/revoke"), { method: "POST" }); }
+      try { await sync.apiFetch(token, sync.endpoint(config.base, config.owner, config.category, config.projectId, "/revoke"), { method: "POST" }); }
       catch { /* Local credentials are still cleared when the service is offline. */ }
     }
-    if (activeSync) { activeSync.dispose(); activeSync = null; }
-    await context.secrets.delete(tokenKey(config.projectId));
+    sync.stopSync();
+    await context.secrets.delete(sync.tokenKey(config.projectId));
     await context.globalState.update(STATE_KEY, undefined);
-    vscode.window.showInformationMessage("Git-Connect live sync disconnected.");
-  }));
+    store.setSync("idle");
+    store.log("info", "Disconnected live sync");
+    updateStatusBar();
+    view.refresh(0);
+  });
+
+  /* ---------- pairing link + lifecycle ---------- */
 
   context.subscriptions.push(vscode.window.registerUriHandler({
     async handleUri(uri) {
@@ -524,33 +435,45 @@ function activate(context) {
       const params = new URLSearchParams(uri.query);
       const base = (params.get("base") || "").replace(/\/$/, "");
       const pairCode = params.get("pair") || "";
-      const trustedBase = (vscode.workspace.getConfiguration("gitconnectLive").get("serviceUrl") || "")
-        .replace(/\/$/, "");
-      if (!base.startsWith("https://") || base !== trustedBase || !pairCode) {
+      if (!base.startsWith("https://") || base !== serviceBase() || !pairCode) {
         vscode.window.showErrorMessage("This Git-Connect VS Code link is invalid.");
         return;
       }
       try {
-        const config = await redeemPair(context, base, pairCode);
-        await startSync(context, config);
+        const config = await sync.redeemPair(context, base, pairCode);
+        await context.globalState.update(LIVE_ENABLED_KEY, true);
+        await sync.startSync(context, config);
       } catch (error) {
         vscode.window.showErrorMessage(error.message || "Could not connect this project.");
       }
+      updateStatusBar();
+      view.refresh(0);
     },
   }));
 
   context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(async () => {
-    const config = context.globalState.get(STATE_KEY);
-    if (config) await startSync(context, config);
+    const config = getConfig();
+    if (config && isLiveEnabled()) await sync.startSync(context, config);
+    updateStatusBar();
+    view.refresh(0);
   }));
 
-  const config = context.globalState.get(STATE_KEY);
-  if (config && context.globalState.get(LIVE_ENABLED_KEY, true)) startSync(context, config);
+  // Restart sync when the settings that shape it change.
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(async (event) => {
+    const relevant = ["excludePatterns", "syncIntervalMs", "notifyOnRemoteChanges"].some((key) => event.affectsConfiguration(`gitconnectLive.${key}`));
+    if (!relevant || !sync.isActive()) return;
+    const config = getConfig();
+    sync.stopSync();
+    if (config && isLiveEnabled()) await sync.startSync(context, config);
+  }));
+
+  const config = getConfig();
+  if (config && isLiveEnabled()) sync.startSync(context, config);
+  updateStatusBar();
 }
 
 function deactivate() {
-  if (activeSync) activeSync.dispose();
-  activeSync = null;
+  sync.stopSync();
 }
 
 module.exports = { activate, deactivate };

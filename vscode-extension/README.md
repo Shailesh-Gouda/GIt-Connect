@@ -1,33 +1,57 @@
 # Git-Connect Live Collaboration for VS Code
 
-The extension pairs an authorized GitHub clone with Git-Connect, then syncs text edits, new files, and deletions with collaborators. It does not create Git commits. Use Git's Source Control view to review, commit, and push changes to GitHub when you are ready.
+Click the **Git-Connect** icon in the Activity Bar (left edge of VS Code, like Copilot or Source Control) to open the control panel. Everything you need is in one place, with no commands to remember.
 
-## Install for development
+## What's in the panel
 
-1. Open this `vscode-extension` folder in VS Code.
-2. Press **F5** to open an Extension Development Host.
-3. In that VS Code window, sign in to Git-Connect in a browser and open an authorized project code page.
-4. Choose **Share → Clone & connect live in VS Code** and allow VS Code to open the link.
+| Section | What it does |
+| --- | --- |
+| **Live sync** | One switch to turn live collaboration on or off. Shows the project, connection status and when it last checked. **Sync now**, **Reconnect** and **Disconnect** are one click away. |
+| **Changes** | Every uncommitted file with a checkbox. Click a file to open it, or use the hover buttons to see the diff, discard changes, or stop sharing that file in live sync. A green dot marks files shared by live sync. |
+| **Commit** | Write a message (or press **Suggest message**), then **Commit** or **Commit & Push**. Only the files you tick are committed. |
+| **Pull / Push** | Shows the branch and how many commits you're ahead or behind. Uses VS Code's Git, so your existing sign-in is used. |
+| **Quick actions** | Open any file, create a new file inside the shared project folder, open the Git-Connect site, or view the sync log. |
+| **AI assistants** | Connect ChatGPT or Claude. This opens Git-Connect so the provider authorizes access directly; no passwords or API keys are entered or stored in VS Code. |
+| **Activity** | A running feed of files sent, received, deleted, committed, and any conflicts or errors. |
 
-The extension trusts `https://git-connect.onrender.com` by default. If Git-Connect runs on another domain, set `gitconnectLive.serviceUrl` in VS Code settings to that exact HTTPS site before pairing. If an older install has an explicit `https://port-polio.onrender.com` setting, change or remove it, then reload/update the extension.
+The status bar (bottom left) also shows **Live / Paused / Offline** and opens the panel when clicked.
 
-The extension redeems a short-lived, one-use pairing code, stores the project token in VS Code Secret Storage, and clones the project repository. Pairing links expire after two minutes; VS Code access tokens expire after 30 days and are checked against the project's current collaboration access.
+## Getting started
 
-Use **Clone & connect live in VS Code** in the Git-Connect code page's Share menu. This pairs the project and starts the Git clone; after you open the cloned repository, edits sync both ways as you work. A plain GitHub clone does not pair live drafts. Git-Connect live drafts do not create Git commits; commit or push separately when you want to update GitHub. If both sides edit the same file before syncing, VS Code asks which version to keep instead of silently replacing it.
+1. Install the `.vsix`: Extensions view → `...` menu → **Install from VSIX...**
+2. Sign in to Git-Connect in a browser and open an authorized project's code page.
+3. Choose **Share → Clone & connect live in VS Code** and allow VS Code to open the link.
+4. Open the cloned folder. Edits now sync both ways as you work.
 
-The extension syncs edits, new files, and deletions inside the project's code folder. A remote deletion asks before removing a local file; if both copies changed, you choose which copy to keep. Deletions and edits are shared as live drafts first. GitHub is changed only when someone commits and pushes using Git, or commits from the Git-Connect website.
+Live drafts never create Git commits. Commit and push when you want GitHub updated, from the panel or Source Control.
 
-The Git-Connect activity-bar view provides Live sync On/Off, Connect ChatGPT, Connect Claude, and Commit workspace changes. AI connections open Git-Connect's permission page so the provider authorizes access directly; the extension never asks for or stores an AI password or API key. Commit uses the local Git repository and prompts for a commit message. Push remains under your control in VS Code Source Control.
+## Safety
 
-## Extension commands
+- If you and a collaborator both change the same file, VS Code asks which version to keep. Nothing is overwritten silently.
+- Remote deletions ask before removing your local copy.
+- Discarding changes always asks first. If live sync is on, the confirmation tells you the reverted file will be shared too.
+- The access token is kept in VS Code Secret Storage. Pairing links expire after two minutes and tokens after 30 days.
+- The extension only trusts the site set in `gitconnectLive.serviceUrl` (default `https://git-connect.onrender.com`).
 
-- **Git-Connect: Show Live Sync Status** reports the paired project and matching local clone.
-- **Git-Connect: Open Pairing Page** opens the current project so you can create a fresh pairing after access expires.
-- **Git-Connect: Sync Now** checks for collaborator updates immediately.
-- **Git-Connect: Show Sync Output** opens connection diagnostics without exposing file contents.
-- **Git-Connect: Reconnect Current Project** restarts live sync if the connection stopped.
-- **Git-Connect: Disconnect Current Project** revokes the server token when reachable, clears the local token, and stops sync. It leaves local files and GitHub unchanged.
+## Commands
 
-Customize **Git-Connect: Sync Interval Ms** and **Git-Connect: Exclude Patterns** in VS Code Settings. The defaults check every 1.4 seconds and skip the Git metadata and dependency folders.
+All commands are in the Command Palette under **Git-Connect:** — Open Panel, Toggle Live Sync, Sync Now, Commit Workspace Changes, Push, Pull, New File, Open File, Open Pairing Page, Open Git-Connect Site, Show Sync Output, Reconnect, Disconnect, Connect ChatGPT, Connect Claude, Open Settings.
 
-Live sync access is checked against the current accepted collaboration, allowed file list, and create/delete controls. Owners manage these from **Projects → Collaboration** or the **Collaborations** page. GitHub repository permissions are managed separately by GitHub and can be broader than Git-Connect's live editing limits. The collaborator must accept GitHub's repository invitation before the clone can read or push a private repository.
+## Settings
+
+- `gitconnectLive.serviceUrl`: the trusted Git-Connect site.
+- `gitconnectLive.syncIntervalMs`: how often to check for collaborator changes (default 1400).
+- `gitconnectLive.excludePatterns`: files never shared by live sync. The panel's "stop sharing this file" button adds to this list.
+- `gitconnectLive.notifyOnRemoteChanges`: show a notification when collaborators' edits arrive (default off).
+
+## Development
+
+Open this folder in VS Code and press **F5** to launch an Extension Development Host.
+
+```
+extension.js     commands, status bar, sidebar wiring
+src/sync.js      live sync engine
+src/gitOps.js    status, commit, discard, message suggestions
+src/panel.js     sidebar webview host
+media/           sidebar UI (main.js, main.css)
+```

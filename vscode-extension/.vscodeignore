@@ -1,4 +1,4 @@
 .vscode/**
-gitconnect-live-*.vsix
+*.vsix
 **/.DS_Store
 **/Thumbs.db

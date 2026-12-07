@@ -1,14 +1,25 @@
 {
+  "repository": {
+  "type": "git",
+  "url": "https://github.com/Shailesh-Gouda/GIt-Connect"
+},
   "name": "gitconnect-live",
   "displayName": "Git-Connect Live Collaboration",
-  "description": "Collaborate on project files with access-aware live editing, file creation, and deletion sync.",
-  "version": "0.4.0",
+  "description": "Live collaboration inside VS Code: sync edits with teammates, commit and push from a friendly sidebar, and connect AI assistants.",
+  "version": "0.5.0",
   "icon": "images/gitconnect.png",
-  "publisher": "gitconnect",
-  "engines": { "vscode": "^1.90.0" },
+  "publisher": "GitConnectLive",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
   "main": "./extension.js",
-  "activationEvents": ["onUri", "onStartupFinished"],
-  "categories": ["Other"],
+  "activationEvents": [
+    "onUri",
+    "onStartupFinished"
+  ],
+  "categories": [
+    "Other"
+  ],
   "contributes": {
     "configuration": {
       "title": "Git-Connect Live Collaboration",
@@ -27,29 +38,131 @@
         },
         "gitconnectLive.excludePatterns": {
           "type": "array",
-          "default": ["**/.git/**", "**/node_modules/**"],
-          "items": { "type": "string" },
+          "default": [
+            "**/.git/**",
+            "**/node_modules/**"
+          ],
+          "items": {
+            "type": "string"
+          },
           "description": "Project-relative file patterns to exclude from live sync."
+        },
+        "gitconnectLive.notifyOnRemoteChanges": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show a notification when collaborators' edits arrive in your workspace."
         }
       }
     },
     "commands": [
-      { "command": "gitconnectLive.status", "title": "Git-Connect: Show Live Sync Status" },
-      { "command": "gitconnectLive.pair", "title": "Git-Connect: Open Pairing Page" },
-      { "command": "gitconnectLive.syncNow", "title": "Git-Connect: Sync Now" },
-      { "command": "gitconnectLive.output", "title": "Git-Connect: Show Sync Output" },
-      { "command": "gitconnectLive.reconnect", "title": "Git-Connect: Reconnect Current Project" },
-      { "command": "gitconnectLive.disconnect", "title": "Git-Connect: Disconnect Current Project" },
-      { "command": "gitconnectLive.toggleLive", "title": "Git-Connect: Toggle Live Sync" },
-      { "command": "gitconnectLive.commit", "title": "Git-Connect: Commit Workspace Changes" },
-      { "command": "gitconnectLive.connectChatGPT", "title": "Git-Connect: Connect ChatGPT" },
-      { "command": "gitconnectLive.connectClaude", "title": "Git-Connect: Connect Claude" }
+      {
+        "command": "gitconnectLive.openPanel",
+        "title": "Git-Connect: Open Panel"
+      },
+      {
+        "command": "gitconnectLive.status",
+        "title": "Git-Connect: Show Live Sync Status"
+      },
+      {
+        "command": "gitconnectLive.toggleLive",
+        "title": "Git-Connect: Toggle Live Sync"
+      },
+      {
+        "command": "gitconnectLive.syncNow",
+        "title": "Git-Connect: Sync Now",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "gitconnectLive.commit",
+        "title": "Git-Connect: Commit Workspace Changes"
+      },
+      {
+        "command": "gitconnectLive.push",
+        "title": "Git-Connect: Push"
+      },
+      {
+        "command": "gitconnectLive.pull",
+        "title": "Git-Connect: Pull"
+      },
+      {
+        "command": "gitconnectLive.newFile",
+        "title": "Git-Connect: New File",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "gitconnectLive.quickOpen",
+        "title": "Git-Connect: Open File\u2026"
+      },
+      {
+        "command": "gitconnectLive.pair",
+        "title": "Git-Connect: Open Pairing Page"
+      },
+      {
+        "command": "gitconnectLive.openSite",
+        "title": "Git-Connect: Open Git-Connect Site"
+      },
+      {
+        "command": "gitconnectLive.output",
+        "title": "Git-Connect: Show Sync Output"
+      },
+      {
+        "command": "gitconnectLive.openSettings",
+        "title": "Git-Connect: Open Settings",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "gitconnectLive.reconnect",
+        "title": "Git-Connect: Reconnect Current Project"
+      },
+      {
+        "command": "gitconnectLive.disconnect",
+        "title": "Git-Connect: Disconnect Current Project"
+      },
+      {
+        "command": "gitconnectLive.connectChatGPT",
+        "title": "Git-Connect: Connect ChatGPT"
+      },
+      {
+        "command": "gitconnectLive.connectClaude",
+        "title": "Git-Connect: Connect Claude"
+      }
     ],
-    "viewsContainers": { "activitybar": [
-      { "id": "gitconnectLive", "title": "Git-Connect", "icon": "images/gitconnect.png" }
-    ] },
-    "views": { "gitconnectLive": [
-      { "id": "gitconnectLive.controls", "name": "Git-Connect Controls" }
-    ] }
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "gitconnectLive",
+          "title": "Git-Connect",
+          "icon": "images/gitconnect-activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "gitconnectLive": [
+        {
+          "id": "gitconnectLive.controls",
+          "name": "Controls",
+          "type": "webview"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "gitconnectLive.syncNow",
+          "when": "view == gitconnectLive.controls",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gitconnectLive.newFile",
+          "when": "view == gitconnectLive.controls",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gitconnectLive.openSettings",
+          "when": "view == gitconnectLive.controls",
+          "group": "navigation@3"
+        }
+      ]
+    }
   }
 }
