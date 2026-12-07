@@ -2564,7 +2564,44 @@ def collaborations():
             item["allowed_files"] = json.loads(item.get("allowed_files") or "[]")
         except (TypeError, json.JSONDecodeError):
             item["allowed_files"] = []
+        item["is_owner"] = item["owner_login"].lower() == login.lower()
+        item["project_url"] = url_for("view_project_code", github_login=item["owner_login"], category=item["category"], project_id=item["project_id"])
     return render_template("collaborations.html", collaborations=items, login=login)
+
+
+@app.post("/collaborations/<int:collaboration_id>/manage")
+def manage_collaboration(collaboration_id: int):
+    token, login = _require_login()
+    if not token or not login:
+        return redirect(url_for("developer"))
+    action = (request.form.get("action") or "").strip()
+    with _db() as conn:
+        row = conn.execute("SELECT c.*, p.code_repo_url FROM project_collaborations c JOIN projects p ON p.id=c.project_id WHERE c.id=?", (collaboration_id,)).fetchone()
+    if not row or row["owner_login"].lower() != login.lower() or row["status"] != "accepted":
+        flash("Only the project owner can manage an active collaboration.", "error")
+        return redirect(url_for("collaborations"))
+    if action == "access":
+        paths = [p.strip().replace("\\", "/").strip("/") for p in request.form.get("allowed_files", "").splitlines() if p.strip()]
+        if any(not p or any(part in (".", "..") for part in p.split("/")) for p in paths):
+            flash("File paths must be relative paths inside the project.", "error")
+            return redirect(url_for("collaborations"))
+        with _db() as conn:
+            conn.execute("UPDATE project_collaborations SET allowed_files=? WHERE id=?", (json.dumps(sorted(set(paths))), collaboration_id))
+        flash("Git-Connect file access updated. An empty list allows all project files.", "info")
+    elif action == "remove":
+        repo_name = _parse_github_repo_name(row["code_repo_url"] or "", row["owner_login"])
+        if repo_name:
+            response = requests.delete(f"https://api.github.com/repos/{row['owner_login']}/{repo_name}/collaborators/{row['collaborator_login']}", headers=_gh_headers(token), timeout=15)
+            if response.status_code not in (204, 404):
+                flash("GitHub could not revoke repository access. Check that your account can manage collaborators.", "error")
+                return redirect(url_for("collaborations"))
+        with _db() as conn:
+            conn.execute("UPDATE project_collaborations SET status='revoked' WHERE id=?", (collaboration_id,))
+            conn.execute("DELETE FROM project_live_tokens WHERE project_id=? AND github_login=?", (row["project_id"], row["collaborator_login"]))
+        flash("Collaboration removed and GitHub repository access revoked.", "info")
+    else:
+        flash("Choose a valid collaboration action.", "error")
+    return redirect(url_for("collaborations"))
 
 
 @app.post("/collaborations/<int:collaboration_id>/accept")

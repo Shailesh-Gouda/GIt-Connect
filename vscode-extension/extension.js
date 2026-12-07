@@ -327,10 +327,35 @@ function activate(context) {
   context.subscriptions.push(output);
   const statusCommand = vscode.commands.registerCommand("gitconnectLive.status", async () => {
     const config = context.globalState.get(STATE_KEY);
-    if (config) await startSync(context, config);
+    if (config) {
+      await startSync(context, config);
+      const folder = matchingWorkspace(config);
+      vscode.window.showInformationMessage(folder
+        ? `Git-Connect is connected to ${config.owner}/${config.category} in ${path.basename(folder.uri.fsPath)}.`
+        : "Project access is saved. Open the matching GitHub clone to start live sync.");
+    }
     else vscode.window.showInformationMessage("Open an authorized Git-Connect project and choose Share → Connect live drafts in VS Code.");
   });
   context.subscriptions.push(statusCommand);
+
+  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.reconnect", async () => {
+    const config = context.globalState.get(STATE_KEY);
+    if (!config) return vscode.window.showInformationMessage("Pair a project from Git-Connect first.");
+    if (activeSync) { activeSync.dispose(); activeSync = null; }
+    await startSync(context, config);
+    vscode.window.showInformationMessage("Git-Connect reconnect requested. Check the status bar for sync state.");
+  }));
+
+  context.subscriptions.push(vscode.commands.registerCommand("gitconnectLive.disconnect", async () => {
+    const config = context.globalState.get(STATE_KEY);
+    if (!config) return vscode.window.showInformationMessage("No Git-Connect project is connected.");
+    const choice = await vscode.window.showWarningMessage("Disconnect live sync for this project? Your local files and GitHub repository will stay as they are.", "Disconnect");
+    if (choice !== "Disconnect") return;
+    if (activeSync) { activeSync.dispose(); activeSync = null; }
+    await context.secrets.delete(tokenKey(config.projectId));
+    await context.globalState.update(STATE_KEY, undefined);
+    vscode.window.showInformationMessage("Git-Connect live sync disconnected.");
+  }));
 
   context.subscriptions.push(vscode.window.registerUriHandler({
     async handleUri(uri) {

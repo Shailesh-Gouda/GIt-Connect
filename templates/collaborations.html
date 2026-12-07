@@ -14,31 +14,48 @@
     <nav class="topbar-nav"><a class="topbar-link" href="{{ url_for('portfolio_projects', github_login=login) }}">Projects</a></nav>
     <div class="topbar-right"><button class="theme-toggle" type="button" data-theme-toggle aria-label="Toggle theme">Theme</button></div>
   </header>
-  <main class="hero"><div class="hero-inner portfolio"><div class="card">
-    <h1>Collaborations</h1>
-    <p class="muted">Accepting here records your choice. GitHub also asks you to accept repository access before you can edit its code.</p>
-    <p><a class="course-btn" href="{{ url_for('portfolio_projects', github_login=login) }}">Browse projects to request collaboration</a></p>
-    {% for item in collaborations %}
+  <main class="hero"><div class="hero-inner portfolio">
+    {% with messages = get_flashed_messages(with_categories=True) %}{% if messages %}<div class="flashes" aria-live="polite">{% for category, message in messages %}<div class="flash flash-{{ category }}">{{ message }}</div>{% endfor %}</div>{% endif %}{% endwith %}
+    <div class="card">
+      <h1>Collaborations</h1>
+      <p class="muted">Open projects you have joined, review requests, and manage collaborators on your projects.</p>
+      <h2>Projects I joined</h2>
+      {% set joined = collaborations|selectattr('is_owner', 'equalto', false)|selectattr('status', 'equalto', 'accepted')|list %}
+      {% for item in joined %}<article class="item"><h3>{{ item.project_name }}</h3><p>Owner: {{ item.owner_login }} · {{ item.category }} · {{ item.permission }} access</p><p>Git-Connect editable files: {% if item.allowed_files %}{{ item.allowed_files|join(', ') }}{% else %}All project files{% endif %}</p><p><a class="course-btn" href="{{ item.project_url }}">Open project and edit</a></p><p class="muted">GitHub may require you to accept its separate repository invitation before Git operations work.</p></article>{% else %}<p class="muted">No accepted projects yet.</p>{% endfor %}
+
+      <h2>Requests and project access</h2>
+      {% for item in collaborations %}{% if item.status != 'accepted' or item.is_owner %}
       <article class="item">
-        <h2>{{ item.project_name }}</h2>
-        <p>{{ item.owner_login }} · {{ item.category }} · {{ item.permission }} access</p>
+        <h3>{{ item.project_name }}</h3>
+        <p>{{ item.owner_login }} · {{ item.category }} · {{ item.collaborator_login }}</p>
         <p>Status: <strong>{{ item.status }}</strong></p>
-        {% if item.message %}<p class="collab-message">{{ item.message }}</p>{% endif %}
-        {% if item.allowed_files %}<p class="muted">Editable/requested files: {{ item.allowed_files|join(', ') }}</p>{% endif %}
-        {% if item.initiated_by == 'collaborator' and item.owner_login == login and item.status == 'pending' %}
-          <p class="muted">{{ item.collaborator_login }} wants to collaborate on this project.</p>
+        {% if item.message %}<p>{{ item.message }}</p>{% endif %}
+        {% if item.is_owner and item.initiated_by == 'collaborator' and item.status == 'pending' %}
           <form method="POST" action="{{ url_for('accept_collaboration', collaboration_id=item.id) }}" style="display:inline"><button class="course-btn" type="submit">Approve request</button></form>
           <form method="POST" action="{{ url_for('decline_collaboration', collaboration_id=item.id) }}" style="display:inline"><button class="course-btn course-btn--danger" type="submit">Decline</button></form>
-        {% elif item.initiated_by == 'owner' and item.collaborator_login == login and item.status == 'pending' %}
+        {% elif not item.is_owner and item.initiated_by == 'owner' and item.status == 'pending' %}
           <form method="POST" action="{{ url_for('accept_collaboration', collaboration_id=item.id) }}" style="display:inline"><button class="course-btn" type="submit">Accept</button></form>
           <form method="POST" action="{{ url_for('decline_collaboration', collaboration_id=item.id) }}" style="display:inline"><button class="course-btn course-btn--danger" type="submit">Decline</button></form>
-        {% elif item.status == 'accepted' %}
-          <a class="course-btn" href="{{ url_for('view_project_code', github_login=item.owner_login, category=item.category, project_id=item.project_id) }}">Open project</a>
+        {% elif item.is_owner and item.status == 'accepted' %}
+          <a class="course-btn" href="{{ item.project_url }}">Open project</a>
+          <details class="course-more"><summary class="course-more-summary">Manage {{ item.collaborator_login }} access</summary>
+            <form class="form" method="POST" action="{{ url_for('manage_collaboration', collaboration_id=item.id) }}">
+              <input type="hidden" name="action" value="access" />
+              <label for="files-{{ item.id }}">Editable file paths, one per line. Leave empty for all project files.</label>
+              <textarea id="files-{{ item.id }}" name="allowed_files" rows="5" maxlength="12000" placeholder="projects/my-project/index.html&#10;projects/my-project/style.css">{{ item.allowed_files|join('\n') }}</textarea>
+              <button class="course-btn" type="submit">Save file access</button>
+            </form>
+            <form method="POST" action="{{ url_for('manage_collaboration', collaboration_id=item.id) }}" onsubmit="return confirm('Remove this developer and revoke their repository access?')">
+              <input type="hidden" name="action" value="remove" />
+              <button class="course-btn course-btn--danger" type="submit">Remove collaborator</button>
+            </form>
+            <p class="muted">File limits apply to Git-Connect live editing. GitHub repository invitations grant repository-level access.</p>
+          </details>
         {% endif %}
       </article>
-    {% else %}
-      <p class="muted">No collaboration requests yet.</p>
-    {% endfor %}
-  </div></div></main>
+      {% endif %}{% else %}<p class="muted">No collaboration requests yet.</p>{% endfor %}
+      <p><a class="course-btn" href="{{ url_for('portfolio_projects', github_login=login) }}">Browse projects</a></p>
+    </div>
+  </div></main>
 </body>
 </html>

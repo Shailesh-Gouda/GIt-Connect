@@ -2,7 +2,7 @@
   "name": "gitconnect-live",
   "displayName": "Git-Connect Live Drafts",
   "description": "Sync authorized project files with Git-Connect live drafts without Git commits.",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "publisher": "gitconnect",
   "engines": { "vscode": "^1.90.0" },
   "main": "./extension.js",
@@ -20,7 +20,9 @@
       }
     },
     "commands": [
-      { "command": "gitconnectLive.status", "title": "Git-Connect: Show Live Sync Status" }
+      { "command": "gitconnectLive.status", "title": "Git-Connect: Show Live Sync Status" },
+      { "command": "gitconnectLive.reconnect", "title": "Git-Connect: Reconnect Current Project" },
+      { "command": "gitconnectLive.disconnect", "title": "Git-Connect: Disconnect Current Project" }
     ]
   }
 }
