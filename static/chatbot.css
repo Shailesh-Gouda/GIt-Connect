@@ -50,6 +50,7 @@
 .gcc-provider[data-provider]::before { display: inline-grid; place-items: center; width: 17px; height: 17px; margin-right: 5px; border-radius: 50%; color: #fff; font-size: 9px; font-weight: 800; }
 .gcc-provider[data-provider="openai"]::before { content: "G"; background: #10a37f; }
 .gcc-provider[data-provider="anthropic"]::before { content: "C"; background: #cc785c; }
+.gcc-provider[data-provider="gemini"]::before { content: "✦"; background: #4285f4; }
 .gcc-settings-toggle { margin-left: auto; }
 .gcc-settings { flex: 0 0 auto; max-height: 190px; overflow: auto; padding: 10px 12px; border-bottom: 1px solid hsl(var(--border, 220 25% 18%)); }
 .gcc-settings[hidden] { display: none !important; }

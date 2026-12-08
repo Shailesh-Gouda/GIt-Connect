@@ -8,7 +8,7 @@ import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode, urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 from flask import Flask, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 import requests
@@ -1425,6 +1425,7 @@ def api_chat_providers():
     return jsonify({
         "openai": {"configured": bool((os.environ.get("OPENAI_API_KEY") or "").strip()), "model": (os.environ.get("OPENAI_CHAT_MODEL") or "gpt-4o-mini").strip()},
         "anthropic": {"configured": bool((os.environ.get("ANTHROPIC_API_KEY") or "").strip()), "model": (os.environ.get("ANTHROPIC_CHAT_MODEL") or "claude-sonnet-4-20250514").strip()},
+        "gemini": {"configured": bool((os.environ.get("GEMINI_API_KEY") or "").strip()), "model": (os.environ.get("GEMINI_CHAT_MODEL") or "gemini-3.8-flash").strip()},
     })
 
 
@@ -1453,10 +1454,10 @@ def api_chat():
 
     provider = payload.get("provider") or "openai"
     if not isinstance(provider, str):
-        return jsonify({"answer": "Choose ChatGPT or Claude as the AI provider."}), 400
+        return jsonify({"answer": "Choose ChatGPT, Claude, or Gemini as the AI provider."}), 400
     provider = provider.strip().lower()
-    if provider not in ("openai", "anthropic"):
-        return jsonify({"answer": "Choose ChatGPT or Claude as the AI provider."}), 400
+    if provider not in ("openai", "anthropic", "gemini"):
+        return jsonify({"answer": "Choose ChatGPT, Claude, or Gemini as the AI provider."}), 400
     supplied_key = payload.get("api_key") or ""
     if not isinstance(supplied_key, str) or len(supplied_key) > 500 or any(ch.isspace() for ch in supplied_key):
         return jsonify({"answer": "That API key format does not look valid."}), 400
@@ -1503,13 +1504,18 @@ def api_chat():
         api_key = api_key or (os.environ.get("OPENAI_API_KEY") or "").strip()
         model = model.strip() or (os.environ.get("OPENAI_CHAT_MODEL") or "gpt-4o-mini").strip()
         base_url = (os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").strip().rstrip("/")
-    else:
+    elif provider == "anthropic":
         api_key = api_key or (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
         model = model.strip() or (os.environ.get("ANTHROPIC_CHAT_MODEL") or "claude-sonnet-4-20250514").strip()
         base_url = "https://api.anthropic.com/v1"
+    else:
+        api_key = api_key or (os.environ.get("GEMINI_API_KEY") or "").strip()
+        model = model.strip() or (os.environ.get("GEMINI_CHAT_MODEL") or "gemini-3.8-flash").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", model):
+            return jsonify({"answer": "Enter a valid Gemini model name, such as gemini-2.5-flash."}), 400
     if not api_key:
-        name = "ChatGPT API" if provider == "openai" else "Claude API"
-        return jsonify({"answer": f"{name} is not configured. Add a site API key or enter your own provider API key in AI settings. A ChatGPT/Claude subscription does not automatically include API access."}), 503
+        name = {"openai": "ChatGPT API", "anthropic": "Claude API", "gemini": "Gemini API"}[provider]
+        return jsonify({"answer": f"{name} is not configured. Add a site API key or enter your own provider API key in AI settings. A ChatGPT, Claude, or Gemini subscription does not automatically include API access."}), 503
     try:
         if provider == "openai":
             response = requests.post(
@@ -1518,11 +1524,26 @@ def api_chat():
                 json={"model": model, "messages": messages, "max_tokens": 1400},
                 timeout=45,
             )
-        else:
+        elif provider == "anthropic":
             response = requests.post(
                 f"{base_url}/messages",
                 headers={"x-api-key": api_key, "anthropic-version": "2023-06-01", "Content-Type": "application/json"},
                 json={"model": model, "system": messages[0]["content"], "messages": messages[1:], "max_tokens": 1400},
+                timeout=45,
+            )
+        else:
+            gemini_contents = [
+                {"role": "model" if item["role"] == "assistant" else "user", "parts": [{"text": item["content"]}]}
+                for item in messages[1:]
+            ]
+            response = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{quote(model, safe='')}:generateContent",
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json={
+                    "systemInstruction": {"parts": [{"text": messages[0]["content"]}]},
+                    "contents": gemini_contents,
+                    "generationConfig": {"maxOutputTokens": 1400},
+                },
                 timeout=45,
             )
         if not response.ok:
@@ -1530,15 +1551,22 @@ def api_chat():
         result = response.json()
         if provider == "openai":
             answer = result["choices"][0]["message"]["content"]
-        else:
+        elif provider == "anthropic":
             answer = "\n".join(part.get("text", "") for part in result.get("content", []) if isinstance(part, dict) and part.get("type") == "text")
+        else:
+            answer = "\n".join(
+                part.get("text", "")
+                for part in result.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                if isinstance(part, dict) and isinstance(part.get("text"), str)
+            )
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError("Empty AI response")
     except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
         return jsonify({"answer": "The chat service could not answer right now. Please try again shortly."}), 502
 
     response_id = uuid.uuid4().hex
-    return jsonify({"answer": answer.strip(), "id": response_id, "source": "ChatGPT API" if provider == "openai" else "Claude API"})
+    source = {"openai": "ChatGPT API", "anthropic": "Claude API", "gemini": "Gemini API"}[provider]
+    return jsonify({"answer": answer.strip(), "id": response_id, "source": source})
 
 
 @app.post("/api/chat/feedback")
@@ -2623,6 +2651,13 @@ def invite_project_collaborator(github_login: str, category: str, project_id: in
             "SELECT code_repo_url FROM projects WHERE id = ? AND github_login = ? AND category = ?",
             (project_id, github_login, category),
         ).fetchone()
+        existing = conn.execute(
+            "SELECT status FROM project_collaborations WHERE project_id=? AND lower(collaborator_login)=lower(?)",
+            (project_id, collaborator),
+        ).fetchone() if project else None
+    if existing and existing["status"] in ("pending", "accepted"):
+        flash("This developer already has a pending invitation or active access. Existing collaboration was kept.", "info")
+        return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
     repo_name = _parse_github_repo_name((project["code_repo_url"] or "") if project else "", github_login) if project else None
     if not repo_name:
         flash("This project has no GitHub repository to share.", "error")
@@ -2659,7 +2694,8 @@ def invite_project_collaborator(github_login: str, category: str, project_id: in
         conn.execute(
             """INSERT INTO project_collaborations (project_id, owner_login, collaborator_login, permission, message, allowed_files, all_files, can_create, can_delete, status, initiated_by, created_at)
                VALUES (?, ?, ?, 'write', ?, ?, ?, ?, ?, 'pending', 'owner', ?) ON CONFLICT(project_id, collaborator_login)
-               DO UPDATE SET status='pending', permission='write', message=excluded.message, allowed_files=excluded.allowed_files, all_files=excluded.all_files, can_create=excluded.can_create, can_delete=excluded.can_delete, initiated_by='owner', created_at=excluded.created_at""",
+               DO UPDATE SET status='pending', permission='write', message=excluded.message, allowed_files=excluded.allowed_files, all_files=excluded.all_files, can_create=excluded.can_create, can_delete=excluded.can_delete, initiated_by='owner', created_at=excluded.created_at
+               WHERE project_collaborations.status IN ('revoked', 'declined', 'left', 'withdrawn')""",
             (project_id, github_login, collaborator, message, json.dumps([] if all_files else allowed_files), int(all_files), int(request.form.get("can_create") == "1"), int(request.form.get("can_delete") == "1"), datetime.now(timezone.utc).isoformat()),
         )
     flash(f"GitHub sent {collaborator} a repository invitation. They must accept it on GitHub to edit code.", "info")
@@ -2688,6 +2724,16 @@ def request_project_collaboration(github_login: str, category: str, project_id: 
         flash("This project does not have a GitHub repository to collaborate on.", "error")
         return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
 
+    with _db() as conn:
+        existing = conn.execute(
+            "SELECT status FROM project_collaborations WHERE project_id=? AND lower(collaborator_login)=lower(?)",
+            (project_id, requester_login),
+        ).fetchone()
+    if existing and existing["status"] in ("pending", "accepted"):
+        message = "Your request is already pending." if existing["status"] == "pending" else "You already have active access to this project."
+        flash(f"{message} Existing collaboration was kept.", "info")
+        return redirect(url_for("portfolio_projects_category", github_login=github_login, category=category))
+
     message = (request.form.get("message") or "").strip()[:500]
     repo_name = _parse_github_repo_name(project["code_repo_url"] or "", github_login)
     with _db() as conn:
@@ -2707,7 +2753,8 @@ def request_project_collaboration(github_login: str, category: str, project_id: 
         conn.execute(
             """INSERT INTO project_collaborations (project_id, owner_login, collaborator_login, permission, message, allowed_files, all_files, status, initiated_by, created_at)
                VALUES (?, ?, ?, 'write', ?, ?, 0, 'pending', 'collaborator', ?) ON CONFLICT(project_id, collaborator_login)
-               DO UPDATE SET status='pending', permission='write', message=excluded.message, allowed_files=excluded.allowed_files, all_files=0, initiated_by='collaborator', created_at=excluded.created_at""",
+               DO UPDATE SET status='pending', permission='write', message=excluded.message, allowed_files=excluded.allowed_files, all_files=0, initiated_by='collaborator', created_at=excluded.created_at
+               WHERE project_collaborations.status IN ('revoked', 'declined', 'left', 'withdrawn')""",
             (project_id, github_login, requester_login, message, json.dumps(allowed_files), datetime.now(timezone.utc).isoformat()),
         )
     flash(f"Your collaboration request was sent to {github_login}.", "info")
@@ -2723,7 +2770,7 @@ def collaborations():
     with _db() as conn:
         rows = conn.execute(
             """SELECT c.id, c.project_id, c.owner_login, c.collaborator_login, c.permission, c.message, c.allowed_files,
-                      c.can_create, c.can_delete, c.status, c.initiated_by, p.name AS project_name, p.category,
+                      c.all_files, c.can_create, c.can_delete, c.status, c.initiated_by, p.name AS project_name, p.category,
                       p.code_path, p.code_repo_url
                FROM project_collaborations c JOIN projects p ON p.id = c.project_id
                WHERE lower(c.collaborator_login) = lower(?) OR lower(c.owner_login) = lower(?) ORDER BY c.id DESC""",

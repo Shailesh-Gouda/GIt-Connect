@@ -43,7 +43,7 @@
 
   const providerBar = $("div", "gcc-provider-bar");
   const providerButtons = {};
-  [["openai", "ChatGPT"], ["anthropic", "Claude"]].forEach(([id, label]) => {
+  [["openai", "ChatGPT"], ["anthropic", "Claude"], ["gemini", "Gemini"]].forEach(([id, label]) => {
     const button = $("button", "gcc-provider", label);
     button.type = "button";
     button.dataset.provider = id;
@@ -72,7 +72,7 @@
   keyInput.autocomplete = "new-password";
   keyInput.placeholder = "Only needed if the site has not configured this provider";
   keyLabel.appendChild(keyInput);
-  const keyNotice = $("p", "gcc-settings-help", "Your key stays in this tab's memory and is sent through Git-Connect to the selected AI provider. API use may be billed separately from a ChatGPT or Claude subscription. Don't enter a key on a shared device.");
+  const keyNotice = $("p", "gcc-settings-help", "Your key stays in this tab's memory and is sent through Git-Connect to the selected AI provider. API use may be billed separately from your provider subscription. Don't enter a key on a shared device.");
   const settingsSave = $("button", "gcc-send gcc-settings-save", "Use settings for this tab");
   settingsSave.type = "button";
   const brandLabel = $("label", "", "Assistant name");
@@ -127,24 +127,26 @@
   try { history = JSON.parse(sessionStorage.getItem(KEY) || "[]"); } catch { history = []; }
   const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(history.slice(-40))); } catch {} };
   const scrollDown = () => { list.scrollTop = list.scrollHeight; };
-  const providerInfo = { openai: { configured: false, model: "gpt-4o-mini" }, anthropic: { configured: false, model: "claude-sonnet-4-20250514" } };
-  const providerSettings = { openai: { apiKey: "", model: "" }, anthropic: { apiKey: "", model: "" } };
+  const providerInfo = { openai: { configured: false, model: "gpt-4o-mini" }, anthropic: { configured: false, model: "claude-sonnet-4-20250514" }, gemini: { configured: false, model: "gemini-3.8-flash" } };
+  const providerSettings = { openai: { apiKey: "", model: "" }, anthropic: { apiKey: "", model: "" }, gemini: { apiKey: "", model: "" } };
   let selectedProvider = "openai";
   try {
     const savedProvider = sessionStorage.getItem(`gc_chat_provider:${owner}`);
-    if (savedProvider === "openai" || savedProvider === "anthropic") selectedProvider = savedProvider;
+    if (savedProvider === "openai" || savedProvider === "anthropic" || savedProvider === "gemini") selectedProvider = savedProvider;
   } catch {}
   const selectProvider = (provider) => {
     selectedProvider = provider;
     providerButtons.openai.setAttribute("aria-pressed", String(provider === "openai"));
     providerButtons.anthropic.setAttribute("aria-pressed", String(provider === "anthropic"));
+    providerButtons.gemini.setAttribute("aria-pressed", String(provider === "gemini"));
     const config = providerSettings[provider];
     modelInput.value = config.model || providerInfo[provider].model || "";
     keyInput.value = "";
+    const providerName = { openai: "ChatGPT API", anthropic: "Claude API", gemini: "Gemini API" }[provider];
     settingsHelp.textContent = providerInfo[provider].configured
-      ? `${provider === "openai" ? "ChatGPT API" : "Claude API"} is ready through the site. You can use your own API key instead.`
-      : `The site has not configured ${provider === "openai" ? "ChatGPT API" : "Claude API"}. Add your provider API key below to use it.`;
-    hint.textContent = `${provider === "openai" ? "ChatGPT API" : "Claude API"} selected. Provider API use can have separate charges.`;
+      ? `${providerName} is ready through the site. You can use your own API key instead.`
+      : `The site has not configured ${providerName}. Add your own API key below to use it.`;
+    hint.textContent = `${providerName} selected. Provider API use can have separate charges.`;
     try { sessionStorage.setItem(`gc_chat_provider:${owner}`, provider); } catch {}
   };
   settingsToggle.onclick = () => { settings.hidden = !settings.hidden; if (!settings.hidden) modelInput.focus(); };
@@ -156,6 +158,7 @@
   fetch("/api/chat/providers", { credentials: "same-origin" }).then((r) => r.json()).then((data) => {
     if (data.openai) providerInfo.openai = data.openai;
     if (data.anthropic) providerInfo.anthropic = data.anthropic;
+    if (data.gemini) providerInfo.gemini = data.gemini;
     selectProvider(selectedProvider);
   }).catch(() => selectProvider(selectedProvider));
   selectProvider(selectedProvider);
