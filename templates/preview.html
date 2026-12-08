@@ -82,6 +82,10 @@
               <a class="deploy-link" href="{{ pages_url }}" target="_blank" rel="noreferrer" id="deploy-url">{{ pages_url }}</a>
               <button class="deploy-copy" type="button" data-copy-text data-copy-target="#deploy-url">Copy</button>
             </div>
+            <div class="deploy-qr">
+              <img src="https://api.qrserver.com/v1/create-qr-code/?size=220x220&amp;data={{ pages_url|urlencode }}" alt="QR code for the live project" width="160" height="160" loading="lazy" />
+              <a class="deploy-copy" href="https://api.qrserver.com/v1/create-qr-code/?size=600x600&amp;format=png&amp;data={{ pages_url|urlencode }}" download="{{ github_login }}-{{ category }}-{{ project_id }}-qr.png" target="_blank" rel="noreferrer">Download QR code</a>
+            </div>
           {% endif %}
         {% endif %}
       </aside>
