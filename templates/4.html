@@ -151,20 +151,16 @@
     <section class="section-plain portfolio-projects-visible" aria-labelledby="portfolio-projects-title">
       <div class="portfolio-projects-heading"><div><span class="inbox-eyebrow">Work</span><h2 id="portfolio-projects-title">Projects</h2></div>
         <div class="portfolio-projects-actions">
-          {% if can_edit and project_categories %}
+          {% if can_edit and projects_to_feature %}
             <details class="portfolio-project-add">
-              <summary class="course-btn">Add project</summary>
-              <form class="portfolio-project-add-menu portfolio-project-add-form" method="POST" enctype="multipart/form-data" data-action-template="{{ url_for('add_project_to_category', github_login=github_login, category='__CATEGORY__') }}">
-                <label>Category
-                  <select name="project_category" data-project-category required>
-                    {% for project_category in project_categories %}<option value="{{ project_category }}">{{ project_category }}</option>{% endfor %}
+              <summary class="course-btn">Add existing project</summary>
+              <form class="portfolio-project-add-menu portfolio-project-add-form" method="POST" data-action-template="{{ url_for('feature_project_on_portfolio', github_login=github_login, project_id=0) }}">
+                <label>Select a project
+                  <select name="project_id" data-project-category required>
+                    {% for project in projects_to_feature %}<option value="{{ project.id }}">{{ project.category or 'Project' }} — {{ project.name }}</option>{% endfor %}
                   </select>
                 </label>
-                <label>Project name<input type="text" name="project_name" placeholder="e.g. Portfolio site" required></label>
-                <label>Description<textarea name="project_desc" rows="2" placeholder="What did you build?"></textarea></label>
-                <label>Project URL<input type="url" name="repo_url" placeholder="https://github.com/..."></label>
-                <label>Cover image (optional)<input type="file" name="project_image" accept="image/*"></label>
-                <button class="course-btn" type="submit">Add project</button>
+                <button class="course-btn" type="submit">Add to portfolio</button>
               </form>
             </details>
           {% endif %}

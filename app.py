@@ -225,6 +225,7 @@ def _init_db() -> None:
                 "image_path": "TEXT",
                 "pages_url": "TEXT",
                 "show_on_portfolio": "INTEGER NOT NULL DEFAULT 1",
+                "portfolio_featured_at": "TEXT",
             },
         )
         conn.execute(
@@ -367,12 +368,12 @@ def _list_projects(github_login: str, category: str | None = None) -> list[dict]
     with _db() as conn:
         if category is None:
             rows = conn.execute(
-                "SELECT id, name, description, repo_url, category, visibility, code_repo_url, code_path, image_path, pages_url, created_at, show_on_portfolio FROM projects WHERE github_login = ? ORDER BY id DESC",
+                "SELECT id, name, description, repo_url, category, visibility, code_repo_url, code_path, image_path, pages_url, created_at, show_on_portfolio, portfolio_featured_at FROM projects WHERE github_login = ? ORDER BY id DESC",
                 (github_login,),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT id, name, description, repo_url, category, visibility, code_repo_url, code_path, image_path, pages_url, created_at, show_on_portfolio FROM projects WHERE github_login = ? AND category = ? ORDER BY id DESC",
+                "SELECT id, name, description, repo_url, category, visibility, code_repo_url, code_path, image_path, pages_url, created_at, show_on_portfolio, portfolio_featured_at FROM projects WHERE github_login = ? AND category = ? ORDER BY id DESC",
                 (github_login, category),
             ).fetchall()
     return [dict(r) for r in rows]
@@ -1945,9 +1946,8 @@ def portfolio(github_login: str):
             )
 
     all_projects = _list_projects(github_login)
-    existing_categories = {p.get("category") for p in all_projects if p.get("category")}
-    project_categories = sorted(existing_categories | {"HTML", "CSS", "JS", "Full Stack", "ML", "Python"}, key=str.casefold)
     projects = [p for p in all_projects if p.get("show_on_portfolio", 1)]
+    projects.sort(key=lambda p: (bool(p.get("portfolio_featured_at")), p.get("portfolio_featured_at") or "", p.get("id") or 0), reverse=True)
     for project in projects:
         project["image_url"] = ""
         image_path = (project.get("image_path") or "").strip()
@@ -2024,7 +2024,7 @@ def portfolio(github_login: str):
         skills=data.get("skills") or "",
         profile_pic=data.get("profile_pic") or "",
         projects=projects,
-        project_categories=project_categories,
+        projects_to_feature=all_projects,
         notes=notes,
         github_login=github_login,
         can_edit=(session.get("github_login") or "").lower() == github_login.lower() and session.get("token") is not None,
@@ -2040,11 +2040,29 @@ def hide_project_from_portfolio(github_login: str, project_id: int):
         return redirect(url_for("developer"))
     with _db() as conn:
         changed = conn.execute(
-            "UPDATE projects SET show_on_portfolio=0 WHERE id=? AND github_login=?",
+            "UPDATE projects SET show_on_portfolio=0, portfolio_featured_at=NULL WHERE id=? AND github_login=?",
             (project_id, github_login),
         ).rowcount
     if changed:
         flash("Project removed from your portfolio. Its GitHub files are still available.", "info")
+    else:
+        flash("Project not found.", "error")
+    return redirect(url_for("portfolio", github_login=github_login))
+
+
+@app.post("/portfolio/<github_login>/projects/<int:project_id>/feature")
+def feature_project_on_portfolio(github_login: str, project_id: int):
+    token, session_login = _require_login()
+    if not token or not session_login or session_login.lower() != github_login.lower():
+        flash("You can only manage projects on your own portfolio.", "error")
+        return redirect(url_for("developer"))
+    with _db() as conn:
+        changed = conn.execute(
+            "UPDATE projects SET show_on_portfolio=1, portfolio_featured_at=? WHERE id=? AND github_login=?",
+            (datetime.now(timezone.utc).isoformat(), project_id, github_login),
+        ).rowcount
+    if changed:
+        flash("Project added to the top of your portfolio projects.", "info")
     else:
         flash("Project not found.", "error")
     return redirect(url_for("portfolio", github_login=github_login))
