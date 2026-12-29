@@ -1,4 +1,5 @@
 .vscode/**
 *.vsix
+*.zip
 **/.DS_Store
 **/Thumbs.db

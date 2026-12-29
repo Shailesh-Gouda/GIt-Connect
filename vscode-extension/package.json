@@ -6,7 +6,7 @@
   "name": "gitconnect-live",
   "displayName": "Git-Connect Live Collaboration",
   "description": "Live collaboration inside VS Code: sync edits with teammates, commit and push from a friendly sidebar, and connect AI assistants.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "icon": "images/gitconnect.png",
   "publisher": "GitConnectLive",
   "engines": {
