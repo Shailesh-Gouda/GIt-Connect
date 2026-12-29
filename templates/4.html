@@ -10,6 +10,7 @@
   <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
   <script src="{{ url_for('static', filename='search.js') }}" defer></script>
   <script src="{{ url_for('static', filename='nav_titles.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='homepage_project_form.js') }}" defer></script>
   <script src="{{ url_for('static', filename='chatbot.js') }}" defer></script>
   <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6122729196280360"
      crossorigin="anonymous"></script>
@@ -153,9 +154,18 @@
           {% if can_edit and project_categories %}
             <details class="portfolio-project-add">
               <summary class="course-btn">Add project</summary>
-              <div class="portfolio-project-add-menu"><span class="hint">Choose a category</span>
-                {% for project_category in project_categories %}<a class="course-btn" href="{{ url_for('portfolio_projects_category', github_login=github_login, category=project_category) }}#add-project">Add to {{ project_category }}</a>{% endfor %}
-              </div>
+              <form class="portfolio-project-add-menu portfolio-project-add-form" method="POST" enctype="multipart/form-data" data-action-template="{{ url_for('add_project_to_category', github_login=github_login, category='__CATEGORY__') }}">
+                <label>Category
+                  <select name="project_category" data-project-category required>
+                    {% for project_category in project_categories %}<option value="{{ project_category }}">{{ project_category }}</option>{% endfor %}
+                  </select>
+                </label>
+                <label>Project name<input type="text" name="project_name" placeholder="e.g. Portfolio site" required></label>
+                <label>Description<textarea name="project_desc" rows="2" placeholder="What did you build?"></textarea></label>
+                <label>Project URL<input type="url" name="repo_url" placeholder="https://github.com/..."></label>
+                <label>Cover image (optional)<input type="file" name="project_image" accept="image/*"></label>
+                <button class="course-btn" type="submit">Add project</button>
+              </form>
             </details>
           {% endif %}
           <a class="course-btn" href="{{ url_for('portfolio_projects', github_login=github_login) }}">View all projects</a>
@@ -166,12 +176,13 @@
           {% for project in projects[:6] %}
             <article class="portfolio-project-card">
               <span class="portfolio-project-category">{{ project.category or 'Project' }}</span>
+              {% if project.image_url %}<img class="portfolio-project-cover" src="{{ project.image_url }}" alt="Cover image for {{ project.name or project.project_name or 'project' }}" loading="lazy" referrerpolicy="no-referrer">{% endif %}
               <h3>{{ project.name or project.project_name or 'Untitled project' }}</h3>
               {% if project.description or project.project_desc %}<p>{{ project.description or project.project_desc }}</p>{% endif %}
               {% if project.category %}<a href="{{ url_for('portfolio_projects_category', github_login=github_login, category=project.category) }}">Open project <span aria-hidden="true">&rarr;</span></a>{% endif %}
               {% if can_edit and project.id and project.category %}
                 <form class="portfolio-project-remove" method="POST" action="{{ url_for('hide_project_from_portfolio', github_login=github_login, project_id=project.id) }}" onsubmit="return confirm('Remove this project from your portfolio? Its GitHub files will stay available.');">
-                  <button class="course-btn course-btn--danger" type="submit">Remove from portfolio</button>
+                  <button class="portfolio-project-remove-button" type="submit" aria-label="Remove {{ project.name }} from portfolio" title="Remove from portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button>
                 </form>
               {% endif %}
             </article>

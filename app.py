@@ -1945,10 +1945,20 @@ def portfolio(github_login: str):
             )
 
     all_projects = _list_projects(github_login)
-    project_categories = sorted({p.get("category") for p in all_projects if p.get("category")}, key=str.casefold)
-    if not project_categories:
-        project_categories = ["HTML", "CSS", "JS", "Full Stack", "ML", "Python"]
+    existing_categories = {p.get("category") for p in all_projects if p.get("category")}
+    project_categories = sorted(existing_categories | {"HTML", "CSS", "JS", "Full Stack", "ML", "Python"}, key=str.casefold)
     projects = [p for p in all_projects if p.get("show_on_portfolio", 1)]
+    for project in projects:
+        project["image_url"] = ""
+        image_path = (project.get("image_path") or "").strip()
+        if (project.get("visibility") or "public").strip().lower() != "private" and image_path:
+            if image_path.startswith(("https://", "http://")):
+                project["image_url"] = image_path
+            else:
+                repo_name = _parse_github_repo_name(project.get("code_repo_url") or "", github_login)
+                if repo_name:
+                    branch = _default_branch(github_login, repo_name, session.get("token"))
+                    project["image_url"] = _raw_github_url(github_login, repo_name, image_path, branch=branch)
     if not projects and data.get("project_name"):
         projects = [
             {
