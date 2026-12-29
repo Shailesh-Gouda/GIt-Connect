@@ -1795,3 +1795,9 @@
     display: none;
   }
 }
+.project-chat { margin-top: 20px; }
+.project-chat-members { margin: 8px 0; color: var(--muted, #777); overflow-wrap: anywhere; }
+.project-chat-messages { display: grid; gap: 8px; max-height: 360px; overflow: auto; margin: 10px 0; }
+.project-chat-message { padding: 10px; border: 1px solid var(--line, rgba(128,128,128,.25)); border-radius: 10px; overflow-wrap: anywhere; }
+.project-chat-message p { white-space: pre-wrap; margin: 5px 0; }
+.project-chat-message img { display: block; max-width: min(100%, 480px); max-height: 360px; border-radius: 8px; margin-top: 8px; }

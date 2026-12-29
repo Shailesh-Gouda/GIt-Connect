@@ -63,6 +63,18 @@ def _uploaded_url(filename: str) -> str:
     return f"{UPLOAD_URL_PATH}/{clean}"
 
 
+def _safe_upload_relative_path(filename: str) -> str:
+    """Keep browser-provided directory structure while rejecting traversal."""
+    raw = (filename or "").replace("\\", "/").strip()
+    parts = raw.split("/")
+    if not raw or raw.startswith("/") or any(part in ("", ".", "..") for part in parts):
+        return ""
+    safe_parts = [secure_filename(part) for part in parts]
+    if any(not part for part in safe_parts):
+        return ""
+    return "/".join(safe_parts)
+
+
 def _oauth_configured() -> bool:
     if not CLIENT_ID or not CLIENT_SECRET:
         return False
@@ -291,6 +303,16 @@ def _init_db() -> None:
               project_id INTEGER NOT NULL,
               github_login TEXT NOT NULL,
               expires_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS project_messages (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              project_id INTEGER NOT NULL,
+              sender_login TEXT NOT NULL,
+              body TEXT NOT NULL DEFAULT '',
+              image_data TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL
             )"""
         )
         conn.execute(
@@ -2267,7 +2289,7 @@ def add_project_to_category(github_login: str, category: str):
     for f in uploaded_files:
         if not f or not getattr(f, "filename", ""):
             continue
-        safe_name = secure_filename(f.filename)
+        safe_name = _safe_upload_relative_path(f.filename)
         if not safe_name:
             skipped_count += 1
             continue
@@ -2385,7 +2407,7 @@ def upload_project_assets(github_login: str, category: str, project_id: int):
     for f in uploaded_files:
         if not f or not getattr(f, "filename", ""):
             continue
-        safe_name = secure_filename(f.filename)
+        safe_name = _safe_upload_relative_path(f.filename)
         if not safe_name:
             skipped_count += 1
             continue
@@ -2783,6 +2805,11 @@ def collaborations():
         except (TypeError, json.JSONDecodeError):
             item["allowed_files"] = []
         item["is_owner"] = item["owner_login"].lower() == login.lower()
+        with _db() as conn:
+            item["project_members"] = [item["owner_login"]] + [r[0] for r in conn.execute(
+                "SELECT collaborator_login FROM project_collaborations WHERE project_id=? AND status='accepted' ORDER BY collaborator_login COLLATE NOCASE",
+                (item["project_id"],),
+            ).fetchall()]
         item["project_url"] = url_for("view_project_code", github_login=item["owner_login"], category=item["category"], project_id=item["project_id"])
         item["project_files"] = []
         item["project_files_error"] = False
@@ -3218,6 +3245,46 @@ def project_code_live_snapshot(github_login: str, category: str, project_id: int
     if viewer_login.lower() != github_login.lower():
         drafts = [draft for draft in drafts if _collaborator_can_edit_file(project_id, viewer_login, draft["file_path"])]
     return jsonify({"drafts": drafts})
+
+
+@app.route("/portfolio/<github_login>/projects/<category>/<int:project_id>/code/live/messages", methods=["GET", "POST"])
+def project_live_messages(github_login: str, category: str, project_id: int):
+    with _db() as conn:
+        project = conn.execute(
+            "SELECT id, category, name FROM projects WHERE id=? AND github_login=?",
+            (project_id, github_login),
+        ).fetchone()
+    if not project or (project["category"] or "").strip() != category:
+        return jsonify({"error": "Project not found."}), 404
+    viewer_login = _project_live_login(project_id, github_login)
+    if not viewer_login:
+        return jsonify({"error": "Sign in with an authorized project account to use project chat."}), 401
+    if request.method == "POST":
+        payload = request.get_json(silent=True) or {}
+        body = payload.get("body", "")
+        image_data = payload.get("image_data", "")
+        if not isinstance(body, str) or len(body.strip()) > 2000:
+            return jsonify({"error": "Messages must be under 2,000 characters."}), 400
+        if not isinstance(image_data, str) or len(image_data) > 1_500_000 or (image_data and not re.fullmatch(r"data:image/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*", image_data)):
+            return jsonify({"error": "Choose a PNG, JPG, GIF, or WebP image under 1 MB."}), 400
+        if not body.strip() and not image_data:
+            return jsonify({"error": "Write a message or attach a photo."}), 400
+        with _db() as conn:
+            conn.execute(
+                "INSERT INTO project_messages (project_id, sender_login, body, image_data, created_at) VALUES (?, ?, ?, ?, ?)",
+                (project_id, viewer_login, body.strip(), image_data, datetime.now(timezone.utc).isoformat()),
+            )
+    with _db() as conn:
+        messages = [dict(row) for row in conn.execute(
+            "SELECT id, sender_login, body, image_data, created_at FROM project_messages WHERE project_id=? ORDER BY id DESC LIMIT 30",
+            (project_id,),
+        ).fetchall()]
+        members = [github_login]
+        members.extend(row[0] for row in conn.execute(
+            "SELECT collaborator_login FROM project_collaborations WHERE project_id=? AND status='accepted' ORDER BY collaborator_login COLLATE NOCASE",
+            (project_id,),
+        ).fetchall())
+    return jsonify({"messages": list(reversed(messages)), "members": members, "project": project["name"]})
 
 
 @app.post("/portfolio/<github_login>/projects/<category>/<int:project_id>/code/commit")

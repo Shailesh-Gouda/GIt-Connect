@@ -72,6 +72,7 @@
   let state = null;
   const unchecked = new Set(); // paths the user un-ticked; everything else is selected
   let noticeTimer = null;
+  let selectedPhoto = "";
 
   // Draft commit message survives the panel being hidden.
   const saved = vscode.getState() || {};
@@ -289,6 +290,18 @@
     else if ($("notice").classList.contains("busy")) $("notice").hidden = true;
   }
 
+  function renderChat(data) {
+    $("chatMembers").textContent = `Collaborators: ${(data.members || []).join(", ")}`;
+    const box = $("chatMessages");
+    box.replaceChildren();
+    for (const item of data.messages || []) {
+      const row = h("article", { class: "chat-message" }, h("strong", {}, item.sender_login), h("p", {}, item.body || ""));
+      if (item.image_data) row.append(h("img", { src: item.image_data, alt: `Photo shared by ${item.sender_login}` }));
+      box.append(row);
+    }
+    box.scrollTop = box.scrollHeight;
+  }
+
   /* ---------- Events ---------- */
 
   function commit(push) {
@@ -312,6 +325,13 @@
       case "commit": return commit(false);
       case "commitPush": return commit(true);
       case "suggest": return vscode.postMessage({ type: "suggest", files: selectedPaths() });
+      case "chatRefresh": return vscode.postMessage({ type: "chatLoad" });
+      case "chatSend": {
+        const body = $("chatBody").value.trim();
+        if (!body && !selectedPhoto) return showNotice("error", "Write a message or attach a photo.");
+        vscode.postMessage({ type: "chatSend", body, image_data: selectedPhoto });
+        return;
+      }
       case "connectAI": return vscode.postMessage({ type: "connectAI", provider: target.dataset.provider });
       case "openFile":
       case "openDiff":
@@ -324,6 +344,18 @@
 
   document.addEventListener("change", (event) => {
     const box = event.target;
+    if (box.id === "chatPhoto") {
+      const file = box.files?.[0];
+      if (!file) { selectedPhoto = ""; $("chatPhotoName").textContent = ""; return; }
+      if (file.size > 1024 * 1024 || !["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.type)) {
+        box.value = ""; selectedPhoto = ""; $("chatPhotoName").textContent = "";
+        return showNotice("error", "Choose a PNG, JPG, GIF or WebP photo under 1 MB.");
+      }
+      const reader = new FileReader();
+      reader.onload = () => { selectedPhoto = String(reader.result); $("chatPhotoName").textContent = file.name; };
+      reader.readAsDataURL(file);
+      return;
+    }
     if (box.id === "selectAll") {
       unchecked.clear();
       if (!box.checked) for (const f of state?.git?.files || []) unchecked.add(f.path);
@@ -348,6 +380,10 @@
     switch (msg.type) {
       case "state": return render(msg.state);
       case "notice": return showNotice(msg.kind, msg.text);
+      case "chatData":
+        if (msg.sent) { $("chatBody").value = ""; $("chatPhoto").value = ""; $("chatPhotoName").textContent = ""; selectedPhoto = ""; }
+        return renderChat(msg.data);
+      case "chatError": return showNotice("error", msg.error);
       case "suggestion":
         if (msg.text) {
           $("message").value = msg.text;
@@ -372,6 +408,8 @@
     const node = $("agoText");
     if (node && state) node.textContent = ago(state.lastSync);
   }, 1000);
+  setInterval(() => vscode.postMessage({ type: "chatLoad" }), 7000);
 
   vscode.postMessage({ type: "ready" });
+  vscode.postMessage({ type: "chatLoad" });
 })();

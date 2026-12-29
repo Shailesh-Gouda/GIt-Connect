@@ -7,6 +7,7 @@ Click the **Git-Connect** icon in the Activity Bar (left edge of VS Code, like C
 | Section | What it does |
 | --- | --- |
 | **Live sync** | One switch to turn live collaboration on or off. Shows the project, connection status and when it last checked. **Sync now**, **Reconnect** and **Disconnect** are one click away. |
+| **Project chat** | Message accepted project collaborators and attach PNG, JPG, GIF or WebP photos from the sidebar. |
 | **Changes** | Every uncommitted file with a checkbox. Click a file to open it, or use the hover buttons to see the diff, discard changes, or stop sharing that file in live sync. A green dot marks files shared by live sync. |
 | **Commit** | Write a message (or press **Suggest message**), then **Commit** or **Commit & Push**. Only the files you tick are committed. |
 | **Pull / Push** | Shows the branch and how many commits you're ahead or behind. Uses VS Code's Git, so your existing sign-in is used. |

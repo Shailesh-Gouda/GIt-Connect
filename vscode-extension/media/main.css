@@ -170,6 +170,10 @@ textarea.invalid { border-color: var(--err); }
 .activity .k-conflict { color: var(--warn); }
 .activity .txt { overflow-wrap: anywhere; }
 .activity .count { color: var(--vscode-descriptionForeground); }
+.chat-messages { max-height: 240px; overflow: auto; display: grid; gap: 7px; margin: 8px 0; }
+.chat-message { border: 1px solid var(--border); border-radius: 5px; padding: 7px; overflow-wrap: anywhere; }
+.chat-message p { margin: 4px 0; white-space: pre-wrap; }
+.chat-message img { display: block; max-width: 100%; max-height: 180px; border-radius: 4px; }
 
 @media (prefers-reduced-motion: reduce) {
   .pill.info::before { animation: none; }

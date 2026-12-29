@@ -21,6 +21,17 @@ function activate(context) {
   };
   const projectUrl = (config) =>
     `${config.base}/portfolio/${encodeURIComponent(config.owner)}/projects/${encodeURIComponent(config.category)}/${config.projectId}/code`;
+  async function projectChat(method = "GET", payload = null) {
+    const config = getConfig();
+    if (!config) throw new Error("Connect a Git-Connect project first.");
+    const token = await context.secrets.get(sync.tokenKey(config.projectId));
+    if (!token) throw new Error("Reconnect this project to use project chat.");
+    const url = `${config.base}/portfolio/${encodeURIComponent(config.owner)}/projects/${encodeURIComponent(config.category)}/${config.projectId}/code/live/messages`;
+    const response = await fetch(url, { method, headers: { Authorization: `Bearer ${token}`, ...(payload ? { "Content-Type": "application/json" } : {}) }, ...(payload ? { body: JSON.stringify(payload) } : {}) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Project chat is unavailable.");
+    return data;
+  }
 
   const deriveSyncState = (config, enabled, folder) => {
     if (!config) return "notconnected";
@@ -249,6 +260,18 @@ function activate(context) {
       if (!msg || typeof msg.type !== "string") return;
       switch (msg.type) {
         case "ready": return view.refresh(0);
+        case "chatLoad": {
+          try { view.post({ type: "chatData", data: await projectChat() }); }
+          catch (error) { view.post({ type: "chatError", error: error.message }); }
+          return;
+        }
+        case "chatSend": {
+          try {
+            const data = await projectChat("POST", { body: String(msg.body || ""), image_data: String(msg.image_data || "") });
+            view.post({ type: "chatData", data, sent: true });
+          } catch (error) { view.post({ type: "chatError", error: error.message }); }
+          return;
+        }
         case "toggleLive": return setLive(!isLiveEnabled());
         case "syncNow": return run("gitconnectLive.syncNow");
         case "reconnect": return run("gitconnectLive.reconnect");

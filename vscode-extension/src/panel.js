@@ -93,6 +93,14 @@ class ControlsView {
     <div id="liveBody"></div>
   </section>
 
+  <section class="card" aria-labelledby="h-project-chat">
+    <div class="between"><h2 id="h-project-chat">Project chat</h2><button class="link" data-action="chatRefresh" type="button">Refresh</button></div>
+    <p id="chatMembers" class="muted small">Connect a project to see its collaborators.</p>
+    <div id="chatMessages" class="chat-messages" aria-live="polite"></div>
+    <textarea id="chatBody" rows="2" maxlength="2000" placeholder="Message your collaborators"></textarea>
+    <div class="btn-row"><label class="btn">Attach photo<input id="chatPhoto" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden></label><span id="chatPhotoName" class="muted small"></span><button class="btn primary" data-action="chatSend" type="button">Send</button></div>
+  </section>
+
   <section class="card" aria-labelledby="h-changes">
     <div class="between">
       <h2 id="h-changes">Changes <span id="changeCount" class="badge">0</span></h2>

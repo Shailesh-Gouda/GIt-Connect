@@ -17,6 +17,7 @@
   <script src="{{ url_for('static', filename='code_fullscreen.js') }}" defer></script>
   <script src="{{ url_for('static', filename='code_split.js') }}" defer></script>
   <script src="{{ url_for('static', filename='code_live_preview.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='project_chat.js') }}" defer></script>
   <script src="{{ url_for('static', filename='chatbot.js') }}" defer></script>
   <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6122729196280360"
      crossorigin="anonymous"></script>
@@ -314,6 +315,20 @@
         </div>
       </section>
     </div>
+    {% if can_live_pair %}
+      <section class="item project-chat" data-project-chat data-api="{{ url_for('project_live_messages', github_login=github_login, category=category, project_id=project_id) }}">
+        <h2>Project messages</h2>
+        <p class="muted">Chat and share photos with accepted project collaborators.</p>
+        <div class="project-chat-members" data-chat-members></div>
+        <div class="project-chat-messages" data-chat-messages aria-live="polite"></div>
+        <form data-chat-form>
+          <textarea name="body" maxlength="2000" rows="2" placeholder="Write a message..."></textarea>
+          <label class="course-btn">Attach photo <input type="file" name="photo" accept="image/png,image/jpeg,image/gif,image/webp" hidden></label>
+          <span class="hint" data-chat-photo-name></span>
+          <button class="course-btn" type="submit">Send</button>
+        </form>
+      </section>
+    {% endif %}
   </div>
 </main>
 
