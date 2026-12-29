@@ -149,7 +149,17 @@
 
     <section class="section-plain portfolio-projects-visible" aria-labelledby="portfolio-projects-title">
       <div class="portfolio-projects-heading"><div><span class="inbox-eyebrow">Work</span><h2 id="portfolio-projects-title">Projects</h2></div>
-        <a class="course-btn" href="{{ url_for('portfolio_projects', github_login=github_login) }}">View all projects</a>
+        <div class="portfolio-projects-actions">
+          {% if can_edit and project_categories %}
+            <details class="portfolio-project-add">
+              <summary class="course-btn">Add project</summary>
+              <div class="portfolio-project-add-menu"><span class="hint">Choose a category</span>
+                {% for project_category in project_categories %}<a class="course-btn" href="{{ url_for('portfolio_projects_category', github_login=github_login, category=project_category) }}#add-project">Add to {{ project_category }}</a>{% endfor %}
+              </div>
+            </details>
+          {% endif %}
+          <a class="course-btn" href="{{ url_for('portfolio_projects', github_login=github_login) }}">View all projects</a>
+        </div>
       </div>
       {% if projects %}
         <div class="portfolio-project-grid">
@@ -159,6 +169,11 @@
               <h3>{{ project.name or project.project_name or 'Untitled project' }}</h3>
               {% if project.description or project.project_desc %}<p>{{ project.description or project.project_desc }}</p>{% endif %}
               {% if project.category %}<a href="{{ url_for('portfolio_projects_category', github_login=github_login, category=project.category) }}">Open project <span aria-hidden="true">&rarr;</span></a>{% endif %}
+              {% if can_edit and project.id and project.category %}
+                <form class="portfolio-project-remove" method="POST" action="{{ url_for('hide_project_from_portfolio', github_login=github_login, project_id=project.id) }}" onsubmit="return confirm('Remove this project from your portfolio? Its GitHub files will stay available.');">
+                  <button class="course-btn course-btn--danger" type="submit">Remove from portfolio</button>
+                </form>
+              {% endif %}
             </article>
           {% endfor %}
         </div>
