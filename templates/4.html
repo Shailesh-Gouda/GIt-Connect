@@ -158,7 +158,7 @@
       </div>
       {% if projects %}
         <div class="portfolio-project-grid">
-          {% for project in projects[:6] %}
+          {% for project in projects %}
             <article class="portfolio-project-card">
               <span class="portfolio-project-category">{{ project.category or 'Project' }}</span>
               {% if project.image_url %}<img class="portfolio-project-cover" src="{{ project.image_url }}" alt="Cover image for {{ project.name or project.project_name or 'project' }}" loading="lazy" referrerpolicy="no-referrer">{% endif %}

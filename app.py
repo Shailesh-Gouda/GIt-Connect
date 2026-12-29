@@ -226,8 +226,32 @@ def _init_db() -> None:
                 "pages_url": "TEXT",
                 "show_on_portfolio": "INTEGER NOT NULL DEFAULT 1",
                 "portfolio_featured_at": "TEXT",
+                "portfolio_slot": "INTEGER",
             },
         )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS project_portfolio_migrations (
+              github_login TEXT PRIMARY KEY,
+              migrated_at TEXT NOT NULL
+            )"""
+        )
+        owners = conn.execute(
+            "SELECT DISTINCT github_login FROM projects WHERE github_login NOT IN (SELECT github_login FROM project_portfolio_migrations)"
+        ).fetchall()
+        for owner_row in owners:
+            owner = owner_row[0]
+            initial_projects = conn.execute(
+                """SELECT id FROM projects WHERE github_login=? AND show_on_portfolio=1
+                   ORDER BY CASE WHEN portfolio_featured_at IS NULL THEN 0 ELSE 1 END DESC,
+                            portfolio_featured_at DESC, id DESC LIMIT 6""",
+                (owner,),
+            ).fetchall()
+            for slot, project_row in enumerate(initial_projects, start=1):
+                conn.execute("UPDATE projects SET portfolio_slot=? WHERE id=?", (slot, project_row[0]))
+            conn.execute(
+                "INSERT INTO project_portfolio_migrations (github_login, migrated_at) VALUES (?, ?)",
+                (owner, datetime.now(timezone.utc).isoformat()),
+            )
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS notes (
@@ -368,12 +392,12 @@ def _list_projects(github_login: str, category: str | None = None) -> list[dict]
     with _db() as conn:
         if category is None:
             rows = conn.execute(
-                "SELECT id, name, description, repo_url, category, visibility, code_repo_url, code_path, image_path, pages_url, created_at, show_on_portfolio, portfolio_featured_at FROM projects WHERE github_login = ? ORDER BY id DESC",
+                "SELECT id, name, description, repo_url, category, visibility, code_repo_url, code_path, image_path, pages_url, created_at, show_on_portfolio, portfolio_featured_at, portfolio_slot FROM projects WHERE github_login = ? ORDER BY id DESC",
                 (github_login,),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT id, name, description, repo_url, category, visibility, code_repo_url, code_path, image_path, pages_url, created_at, show_on_portfolio, portfolio_featured_at FROM projects WHERE github_login = ? AND category = ? ORDER BY id DESC",
+                "SELECT id, name, description, repo_url, category, visibility, code_repo_url, code_path, image_path, pages_url, created_at, show_on_portfolio, portfolio_featured_at, portfolio_slot FROM projects WHERE github_login = ? AND category = ? ORDER BY id DESC",
                 (github_login, category),
             ).fetchall()
     return [dict(r) for r in rows]
@@ -393,6 +417,10 @@ def _add_project(
 ) -> None:
     now = datetime.now(timezone.utc).isoformat()
     with _db() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO project_portfolio_migrations (github_login, migrated_at) VALUES (?, ?)",
+            (github_login, now),
+        )
         conn.execute(
             "INSERT INTO projects (github_login, name, description, repo_url, category, visibility, code_repo_url, code_path, image_path, pages_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
@@ -1946,8 +1974,8 @@ def portfolio(github_login: str):
             )
 
     all_projects = _list_projects(github_login)
-    projects = [p for p in all_projects if p.get("show_on_portfolio", 1)]
-    projects.sort(key=lambda p: (bool(p.get("portfolio_featured_at")), p.get("portfolio_featured_at") or "", p.get("id") or 0), reverse=True)
+    projects = [p for p in all_projects if p.get("portfolio_slot") is not None]
+    projects.sort(key=lambda p: p.get("portfolio_slot") or 0)
     for project in projects:
         project["image_url"] = ""
         image_path = (project.get("image_path") or "").strip()
@@ -2039,7 +2067,7 @@ def hide_project_from_portfolio(github_login: str, project_id: int):
         return redirect(url_for("developer"))
     with _db() as conn:
         changed = conn.execute(
-            "UPDATE projects SET show_on_portfolio=0, portfolio_featured_at=NULL WHERE id=? AND github_login=?",
+            "UPDATE projects SET show_on_portfolio=0, portfolio_featured_at=NULL, portfolio_slot=NULL WHERE id=? AND github_login=?",
             (project_id, github_login),
         ).rowcount
     if changed:
@@ -2056,12 +2084,23 @@ def feature_project_on_portfolio(github_login: str, project_id: int):
         flash("You can only manage projects on your own portfolio.", "error")
         return redirect(url_for("developer"))
     with _db() as conn:
-        changed = conn.execute(
-            "UPDATE projects SET show_on_portfolio=1, portfolio_featured_at=? WHERE id=? AND github_login=?",
-            (datetime.now(timezone.utc).isoformat(), project_id, github_login),
-        ).rowcount
-    if changed:
+        row = conn.execute(
+            "SELECT portfolio_slot FROM projects WHERE id=? AND github_login=?",
+            (project_id, github_login),
+        ).fetchone()
+        if row and row["portfolio_slot"] is None:
+            next_slot = conn.execute(
+                "SELECT COALESCE(MAX(portfolio_slot), 0) + 1 FROM projects WHERE github_login=?",
+                (github_login,),
+            ).fetchone()[0]
+            conn.execute(
+                "UPDATE projects SET show_on_portfolio=1, portfolio_featured_at=?, portfolio_slot=? WHERE id=? AND github_login=?",
+                (datetime.now(timezone.utc).isoformat(), next_slot, project_id, github_login),
+            )
+    if row and row["portfolio_slot"] is None:
         flash("Project added to the top of your portfolio projects.", "info")
+    elif row:
+        flash("This project is already on your portfolio homepage.", "info")
     else:
         flash("Project not found.", "error")
     return redirect(url_for("portfolio", github_login=github_login))

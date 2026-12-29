@@ -121,7 +121,7 @@
           {% if project.category %}<p><a class="course-btn" href="{{ url_for('portfolio_projects_category', github_login=github_login, category=project.category) }}">Open {{ project.category }} projects</a></p>{% endif %}
           {% if can_edit and project.id and project.category %}
             <form method="POST" action="{{ url_for('feature_project_on_portfolio', github_login=github_login, project_id=project.id) }}">
-              <button class="course-btn" type="submit">{% if project.portfolio_featured_at %}Move to top of portfolio{% else %}Add to portfolio{% endif %}</button>
+              {% if project.portfolio_slot is not none %}<button class="course-btn" type="button" disabled>Already on homepage</button>{% else %}<button class="course-btn" type="submit">Add to portfolio</button>{% endif %}
             </form>
           {% endif %}
         </div>
