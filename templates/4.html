@@ -10,7 +10,6 @@
   <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
   <script src="{{ url_for('static', filename='search.js') }}" defer></script>
   <script src="{{ url_for('static', filename='nav_titles.js') }}" defer></script>
-  <script src="{{ url_for('static', filename='homepage_project_form.js') }}" defer></script>
   <script src="{{ url_for('static', filename='chatbot.js') }}" defer></script>
   <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6122729196280360"
      crossorigin="anonymous"></script>
@@ -151,18 +150,8 @@
     <section class="section-plain portfolio-projects-visible" aria-labelledby="portfolio-projects-title">
       <div class="portfolio-projects-heading"><div><span class="inbox-eyebrow">Work</span><h2 id="portfolio-projects-title">Projects</h2></div>
         <div class="portfolio-projects-actions">
-          {% if can_edit and projects_to_feature %}
-            <details class="portfolio-project-add">
-              <summary class="course-btn">Add existing project</summary>
-              <form class="portfolio-project-add-menu portfolio-project-add-form" method="POST" data-action-template="{{ url_for('feature_project_on_portfolio', github_login=github_login, project_id=0) }}">
-                <label>Select a project
-                  <select name="project_id" data-project-category required>
-                    {% for project in projects_to_feature %}<option value="{{ project.id }}">{{ project.category or 'Project' }} — {{ project.name }}</option>{% endfor %}
-                  </select>
-                </label>
-                <button class="course-btn" type="submit">Add to portfolio</button>
-              </form>
-            </details>
+          {% if can_edit %}
+            <a class="course-btn" href="{{ url_for('portfolio_projects', github_login=github_login) }}">Choose existing project</a>
           {% endif %}
           <a class="course-btn" href="{{ url_for('portfolio_projects', github_login=github_login) }}">View all projects</a>
         </div>

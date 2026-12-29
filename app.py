@@ -2024,7 +2024,6 @@ def portfolio(github_login: str):
         skills=data.get("skills") or "",
         profile_pic=data.get("profile_pic") or "",
         projects=projects,
-        projects_to_feature=all_projects,
         notes=notes,
         github_login=github_login,
         can_edit=(session.get("github_login") or "").lower() == github_login.lower() and session.get("token") is not None,
@@ -2106,6 +2105,7 @@ def portfolio_projects(github_login: str):
         name=data.get("name") or github_login,
         projects=projects,
         github_login=github_login,
+        can_edit=bool(session.get("token") and (session.get("github_login") or "").lower() == github_login.lower()),
         shared_projects=shared_projects,
     )
 

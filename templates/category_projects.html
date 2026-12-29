@@ -153,6 +153,11 @@
               <h3 class="course-title">{{ project.name }}</h3>
               <p class="course-desc">{{ project.description or "" }}</p>
               <p class="course-meta muted">Visibility: <span class="mono">{{ project.visibility or 'public' }}</span></p>
+              {% if can_edit %}
+                <form method="POST" action="{{ url_for('feature_project_on_portfolio', github_login=github_login, project_id=project.id) }}">
+                  <button class="course-btn" type="submit">{% if project.portfolio_featured_at %}Move to top of portfolio{% else %}Add to portfolio{% endif %}</button>
+                </form>
+              {% endif %}
               {% if can_edit and project.collaboration_members %}
                 <details class="course-more">
                   <summary class="course-more-summary">Collaborators · {{ project.collaboration_members|selectattr('status', 'equalto', 'accepted')|list|length }} active</summary>

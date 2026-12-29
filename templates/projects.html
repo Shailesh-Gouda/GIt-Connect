@@ -109,6 +109,7 @@
 
       {% for project in projects %}
         <div class="item">
+          {% if project.category %}<p class="muted">{{ project.category }}</p>{% endif %}
           <h3>{{ project.name }}</h3>
           <p>{{ project.description or project.desc }}</p>
           {% if project.image %}
@@ -116,6 +117,12 @@
           {% endif %}
           {% if project.repo_url or project.repo %}
             <p><a class="text-link" href="{{ project.repo_url or project.repo }}" target="_blank" rel="noreferrer">View GitHub Repo</a></p>
+          {% endif %}
+          {% if project.category %}<p><a class="course-btn" href="{{ url_for('portfolio_projects_category', github_login=github_login, category=project.category) }}">Open {{ project.category }} projects</a></p>{% endif %}
+          {% if can_edit and project.id and project.category %}
+            <form method="POST" action="{{ url_for('feature_project_on_portfolio', github_login=github_login, project_id=project.id) }}">
+              <button class="course-btn" type="submit">{% if project.portfolio_featured_at %}Move to top of portfolio{% else %}Add to portfolio{% endif %}</button>
+            </form>
           {% endif %}
         </div>
       {% else %}
